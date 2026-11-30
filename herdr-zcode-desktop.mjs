@@ -291,7 +291,7 @@ function install() {
     debug(`install: hooks.enabled ${wasEnabled ? "was already on" : "turned on"}`);
   });
   console.log(`herdr-zcode-desktop: hook registered on ${STATE_BY_EVENT.size} events in ${settingsFile()}`);
-  console.log(`herdr-zcode-desktop: ${added === 0 ? "nothing to add" : `${added} registration(s) added`}; new zcode sessions pick it up`);
+  console.log(`herdr-zcode-desktop: ${added === 0 ? "nothing to add" : `${added} registration(s) added`}`);
   chmodSync(SELF, 0o755); // the shebang wants it executable
   console.log(`herdr-zcode-desktop: node ${stableNode()}`);
   const link = commandLink();
