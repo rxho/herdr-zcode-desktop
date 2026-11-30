@@ -1,0 +1,31 @@
+{
+  "name": "herdr-zcode-desktop",
+  "version": "0.1.0",
+  "description": "Project ZCode Desktop sessions into Herdr, by folder, and talk to them from the terminal",
+  "license": "MIT",
+  "author": "rxho",
+  "homepage": "https://github.com/rxho/herdr-zcode-desktop#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rxho/herdr-zcode-desktop.git"
+  },
+  "bugs": "https://github.com/rxho/herdr-zcode-desktop/issues",
+  "type": "module",
+  "bin": {
+    "herdr-zcode-desktop": "herdr-zcode-desktop.mjs"
+  },
+  "files": [
+    "herdr-zcode-desktop.mjs",
+    "desktop-bridge.mjs",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "bash test/run.sh",
+    "install-hook": "node herdr-zcode-desktop.mjs install",
+    "uninstall-hook": "node herdr-zcode-desktop.mjs uninstall"
+  }
+}

@@ -1,0 +1,365 @@
+#!/usr/bin/env bash
+# Isolated tests for herdr-zcode-desktop: a fake Herdr, a temporary state directory and
+# a small session database; nothing real is touched.
+set -u
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+SCRIPT="$REPO/herdr-zcode-desktop.mjs"
+T="$(mktemp -d /tmp/herdr-zcode-desktop-test.XXXXXX)"
+BIN="$T/bin"; mkdir -p "$BIN"
+export HERDR_ZCODE_DESKTOP_HOME="$T/state" HERDR_ZCODE_DESKTOP_HERDR="$REPO/test/fake-herdr.mjs" ZCODE_SESSION_DB_PATH="$T/db.sqlite"
+export HERDR_ZCODE_DESKTOP_SETTINGS="$T/setting.json" HERDR_ZCODE_DESKTOP_BIN_DIR="$BIN" FAKE_LOG="$T/herdr.log" FAKE_STATE="$T/herdr.json"
+LOG="$FAKE_LOG"; OUT="$T/serve.out"; : > "$LOG"
+echo '{"n":0,"tabs":{},"panes":{},"workspaces":[],"tabList":[],"paneList":[]}' > "$FAKE_STATE"
+sleep 300 & OPEN=$!   # the process ZCode Desktop is "running" for sess_ee55
+node "$REPO/test/fixture.mjs" "$ZCODE_SESSION_DB_PATH" seed "$T" "$OPEN"
+# A run that hangs is ended after four minutes, through TERM: the trap below
+# still runs, so however the run ends nothing it started stays behind.
+( sleep 240; kill -TERM $$ 2>/dev/null ) & WATCHDOG=$!
+trap 'exit 143' TERM
+trap 'kill $WATCHDOG 2>/dev/null; pkill -f "herdr-zcode-desktop.mjs serve --session sess_(aa11|aa12|aa13|aa14|aa19|bb22|cc33|dd44|ee55|ff66|gg77|kk00|uu77|uu78)" 2>/dev/null; kill $OPEN 2>/dev/null; rm -rf "$T"' EXIT
+pass=0; fail=0
+check() { if [ "$2" = "$3" ]; then pass=$((pass+1)); echo "  ok   $1"; else fail=$((fail+1)); echo "  FAIL $1"; echo "         got:  $2"; echo "         want: $3"; fi; }
+
+# hook <payload-json> [extra env as KEY=VAL ...]
+hook() { local payload="$1"; shift; printf '%s' "$payload" | env "$@" node "$SCRIPT"; }
+# wait until the detached report child has logged the wanted text
+wait_for() { local i; for i in $(seq 1 60); do grep -q -F -- "$1" "$LOG" && return 0; sleep 0.1; done; return 1; }
+count() { grep -c -F -- "$1" "$LOG"; }
+# Herdr calls that change something: reading the layout logs three lines too
+writes() { grep -v -E '^(workspace|pane|tab) (list|get)( |$)' "$LOG" | grep -c .; }
+field() { node -e 'try{const e=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))[process.argv[2]]||{};const v=e[process.argv[3]];console.log(v===undefined||v===""?"-":v)}catch{console.log("-")}' "$HERDR_ZCODE_DESKTOP_HOME/sessions.json" "$1" "$2"; }
+mapget() { node -e 'try{const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const e=m[process.argv[2]];console.log(e?JSON.stringify({pane:e.pane,dismissed:e.dismissed===true,runtimePid:typeof e.runtimePid==="number"}):"-")}catch{console.log("-")}' "$HERDR_ZCODE_DESKTOP_HOME/sessions.json" "$1"; }
+plain() { sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' "$1" | tr -d '\r'; }
+viewer() { ( HERDR_PANE_ID="$1" node "$SCRIPT" serve --session "$2" > "$OUT" 2>&1; echo $? > "$T/serve.rc" ) & }
+# viewer_up <id>: until the viewer has registered its process (not just any report for its pane)
+viewer_up() { local i; for i in $(seq 1 80); do [ "$(field "$1" viewerPid)" != "-" ] && return 0; sleep 0.1; done; return 1; }
+runtime() { node -e 'const fs=require("fs");const f=process.argv[1];const m=JSON.parse(fs.readFileSync(f,"utf8"));m[process.argv[2]].runtimePid=Number(process.argv[3]);fs.writeFileSync(f,JSON.stringify(m))' "$HERDR_ZCODE_DESKTOP_HOME/sessions.json" "$1" "$2"; }
+RP="$(cd "$T/proj" && pwd -P)"; RT="$(cd "$T" && pwd -P)"
+
+echo "== hook: a session that starts is not shown"
+hook '{"hook_event_name":"SessionStart","session_id":"sess_aa11","cwd":"'"$T"'/proj"}'
+for i in $(seq 1 40); do [ -f "$HERDR_ZCODE_DESKTOP_HOME/sessions/sess_aa11.json" ] && break; sleep 0.1; done
+check "nothing is created in Herdr" "$(writes)" "0"
+check "the state is remembered" "$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).state)' "$HERDR_ZCODE_DESKTOP_HOME/sessions/sess_aa11.json")" "idle"
+check "nothing registered for it" "$(mapget sess_aa11)" "-"
+
+echo "== hook: more sessions still create nothing"
+hook '{"hook_event_name":"SessionStart","session_id":"sess_cc33","cwd":"'"$T"'/other"}'
+hook '{"hook_event_name":"SessionStart","session_id":"sess_aa12","cwd":"'"$T"'/proj"}'
+for i in $(seq 1 40); do [ -f "$HERDR_ZCODE_DESKTOP_HOME/sessions/sess_aa12.json" ] && break; sleep 0.1; done
+check "still nothing in Herdr" "$(writes) $(mapget sess_cc33) $(mapget sess_aa12)" "0 - -"
+
+echo "== hook: what must be ignored"
+: > "$LOG"
+printf '%s' '{"hook_event_name":"UserPromptSubmit","session_id":"sess_hh88"}' | HERDR_ENV=1 node "$SCRIPT"; sleep 0.4
+check "a zcode inside a Herdr pane (zcode's own plugin reports it)" "$(writes)" "0"
+check "...is remembered, so it is never given a second pane" "$(field sess_hh88 inHerdr)" "true"
+hook '{"hook_event_name":"UserPromptSubmit","session_id":"sess_child","agent_id":"a1"}'; sleep 0.4
+check "subagent session" "$(writes)" "0"
+hook '{"hook_event_name":"SessionStart","session_id":"sess_sub77","cwd":"'"$T"'/proj"}'; sleep 0.6
+check "a subagent's session whose hook does not say so: ZCode's records do" "$(writes) $(mapget sess_sub77)" "0 -"
+hook '{"hook_event_name":"UserPromptSubmit","session_id":"../x; rm -rf"}'; sleep 0.4
+check "malformed session id" "$(writes)" "0"
+hook '{"hook_event_name":"Notification","session_id":"sess_aa11"}'; sleep 0.4
+check "unknown event" "$(writes)" "0"
+printf 'not json' | node "$SCRIPT"; check "invalid JSON: exit 0" "$?" "0"
+
+echo "== hook: no Herdr running"
+: > "$LOG"
+hook '{"hook_event_name":"SessionStart","session_id":"sess_uu88"}' HERDR_ZCODE_DESKTOP_HERDR=/nonexistent/herdr; sleep 0.6
+check "exit 0 and the state is still remembered" "$? $(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).state)' "$HERDR_ZCODE_DESKTOP_HOME/sessions/sess_uu88.json")" "0 idle"
+check "nothing registered for it" "$(mapget sess_uu88)" "-"
+
+echo "== hook: concurrent sessions that were not asked for"
+hook '{"hook_event_name":"SessionStart","session_id":"sess_uu77","cwd":"'"$T"'/proj"}' & hook '{"hook_event_name":"SessionStart","session_id":"sess_uu78","cwd":"'"$T"'/proj"}' & wait $!
+for i in $(seq 1 40); do [ -f "$HERDR_ZCODE_DESKTOP_HOME/sessions/sess_uu77.json" ] && [ -f "$HERDR_ZCODE_DESKTOP_HOME/sessions/sess_uu78.json" ] && break; sleep 0.1; done
+check "neither is shown" "$(mapget sess_uu77) $(mapget sess_uu78)" "- -"
+
+echo "== here: the sessions of this folder, on request"
+: > "$LOG"
+H="$(cd "$T/proj" && node "$SCRIPT" here 2>&1 | plain /dev/stdin | sed -E 's/ +/ /g')"
+P1="$(field sess_aa11 pane)"
+P2="$(field sess_aa12 pane)"
+P13="$(field sess_aa13 pane)"
+P14="$(field sess_aa14 pane)"
+check "a workspace for the folder, created without taking focus" "$(grep -F 'workspace create' "$LOG" | head -1)" "workspace create --cwd $RP --no-focus --label proj"
+check "one line per session: where, and that it is ready" "$(echo "$H" | head -4 | tr '\n' '|')" "Proj one $P1 ready|Fourth $P14 ready|Shared · aa12 $P2 ready|Shared · aa13 $P13 ready|"
+check "the empty first pane of a new workspace is closed once" "$(count 'pane close w1:p1')" "1"
+
+echo "== hook: state changes for a session that is already shown"
+: > "$LOG"
+reported() { local want="$1" i; for i in $(seq 1 100); do [ "$(grep -c -F -- "report-agent $P1" "$LOG")" -ge "$want" ] && return 0; sleep 0.1; done; return 1; }
+hook '{"hook_event_name":"UserPromptSubmit","session_id":"sess_aa11","cwd":"'"$T"'/proj"}'; wait_for "report-agent" || echo "  (no report seen)"; reported 1 || true
+hook '{"hook_event_name":"PreToolUse","session_id":"sess_aa11","tool_name":"Bash"}'; reported 2 || true
+hook '{"hook_event_name":"PermissionRequest","session_id":"sess_aa11","tool_name":"Bash"}'; reported 3 || true
+hook '{"hook_event_name":"PostToolUse","session_id":"sess_aa11","tool_name":"Read"}'; reported 4 || true
+hook '{"hook_event_name":"Stop","session_id":"sess_aa11"}'; reported 5 || true
+P="$(grep -F "report-agent" "$LOG" | grep sess_aa11 | sed -E 's/^.* --seq [0-9]+//; s/ --agent-session-id sess_aa11//; s/ -- node.*$//; s/^ //' | tr '\n' ';')"
+check "working, tool, blocked, tool, idle reported in order" "$P" "--state working;--state working --message running Bash;--state blocked --message needs approval to run Bash;--state working --message running Read;--state idle;"
+check "no new tab for an existing session" "$(count 'tab create')" "0"
+
+echo "== hook: seq never goes backwards"
+N1="$(count 'report-agent')"
+hook '{"hook_event_name":"UserPromptSubmit","session_id":"sess_aa12","cwd":"'"$T"'/proj"}'
+for i in $(seq 1 80); do [ "$(count 'report-agent')" -ge $((N1+1)) ] && break; sleep 0.1; done
+hook '{"hook_event_name":"UserPromptSubmit","session_id":"sess_aa11","cwd":"'"$T"'/proj"}'
+for i in $(seq 1 80); do [ "$(count 'report-agent')" -ge $((N1+2)) ] && break; sleep 0.1; done
+check "increasing across processes" "$(grep -o -E -- '--seq [0-9]+' "$LOG" | awk '{print $2}' | awk 'NR>1 && $1<=p{bad=1} {p=$1} END{print bad?"no":"yes"}')" "yes"
+
+echo "== serve: the viewer of an open session"
+sleep 30 & RUNTIME=$!
+: > "$LOG"
+echo '{"state":"working","message":"running Bash","event":"PreToolUse","updatedAt":'"$(node -e 'process.stdout.write(String(Date.now()))')"'}' > "$HERDR_ZCODE_DESKTOP_HOME/sessions/sess_aa11.json"
+runtime sess_aa11 "$RUNTIME"
+# the newest turn is still in progress: no step-finish on it
+node -e 'const {DatabaseSync}=require("node:sqlite");const db=new DatabaseSync(process.argv[1]);db.prepare("DELETE FROM part WHERE id = ? AND data LIKE ?").run("m1243", "%step-finish%");db.close()' "$T/db.sqlite"
+rm -f "$T/serve.rc"; viewer "$P1" sess_aa11
+for i in $(seq 1 40); do grep -q "ZCode Desktop" "$OUT" 2>/dev/null && break; sleep 0.1; done
+check "reports the current state at start" "$(grep -F 'report-agent' "$LOG" | head -1 | sed -E 's/^.* --seq [0-9]+//; s/ --agent-session-id sess_aa11//; s/ -- node.*$//; s/^ //')" "--state working --message running Bash"
+check "resume command still points at serve" "$(grep -c -F -- 'serve --session sess_aa11' "$LOG" | sed 's/^/resume lines: /')" "resume lines: 1"
+SCREEN="$(plain "$OUT")"
+check "the pane says what it is: title, state, pane" "$(echo "$SCREEN" | LC_ALL=C grep -c -E 'ZCode Desktop · Proj one · working · pane '"$P1"'|Mirrors a ZCode Desktop session.*Ctrl\+C dismisses')" "2"
+check "shows the user prompt and the reply" "$(echo "$SCREEN" | grep -c -E '^› fix the bug|^answer 60$')" "2"
+check "shows a tool call as one dim line, not its output" "$(echo "$SCREEN" | LC_ALL=C grep -c -E '⚙ Bash · run tests — npm test$')" "1"
+check "reasoning, step markers and injected system text are not shown" "$(echo "$SCREEN" | grep -c -E 'thinking|step-start|SECRET-OUTPUT|system-reminder|injected')" "0"
+check "says how much of the conversation it skipped" "$(echo "$SCREEN" | LC_ALL=C grep -c -E '^── 85 earlier message\(s\) not shown ──$')" "1"
+LIVE="$(node "$REPO/test/fixture.mjs" "$T/db.sqlite" append sess_aa11 'Done, ')"
+for i in $(seq 1 40); do grep -q "Done, $" "$OUT" 2>/dev/null && break; sleep 0.1; done
+node "$REPO/test/fixture.mjs" "$T/db.sqlite" grow "$LIVE" 'Done, it works'
+for i in $(seq 1 40); do grep -q "Done, it works" "$OUT" 2>/dev/null && break; sleep 0.1; done
+check "a reply being streamed is followed" "$(grep -c 'Done, it works' "$OUT")" "1"
+node "$REPO/test/fixture.mjs" "$T/db.sqlite" interrupt sess_aa11; : > "$LOG"
+for i in $(seq 1 40); do grep -q "Request interrupted" "$OUT" 2>/dev/null && break; sleep 0.1; done
+for i in $(seq 1 40); do grep -q -F -- '--state idle' "$LOG" 2>/dev/null && break; sleep 0.1; done
+check "a stopped turn: ZCode's marker is shown, and the session is idle again (no hook says so)" "$(plain "$OUT" | grep -c '— \[Request interrupted by user\]') | $(grep -o -E -- '--state [a-z]+' "$LOG" | tr '\n' ' ')" "1 | --state idle "
+kill $RUNTIME; wait $RUNTIME 2>/dev/null
+for i in $(seq 1 40); do [ -f "$T/serve.rc" ] && break; sleep 0.1; done
+check "leaves when the ZCode process is gone" "$(cat "$T/serve.rc" 2>/dev/null)" "0"
+check "the tab stays with the conversation in it, released, no process to follow" "$(count "release-agent $P1") $(count "pane close $P1") $(mapget sess_aa11)" "1 0 {\"pane\":\"$P1\",\"dismissed\":false,\"runtimePid\":false}"
+
+echo "== serve: a turn that stopped without a word is not working forever"
+# the hook file still says working: no Stop hook ever came. ZCode's record decides.
+sleep 30 & RUNTIME=$!
+runtime sess_aa11 "$RUNTIME"; : > "$OUT"; : > "$LOG"; rm -f "$T/serve.rc"; viewer "$P1" sess_aa11
+viewer_up sess_aa11 || true
+states() { grep -o -E -- '--state [a-z]+' "$LOG" | sed 's/--state //' | uniq | tr '\n' ' ' | sed 's/ $//'; }
+until_states() { local want="$1" i; for i in $(seq 1 40); do [ "$(states | wc -w | tr -d ' ')" -ge "$want" ] && return 0; sleep 0.1; done; return 1; }
+until_states 1 || true
+check "a stopped turn reads idle although the hook says working" "$(states)" "idle"
+node "$REPO/test/fixture.mjs" "$T/db.sqlite" append sess_aa11 'half an answer'; until_states 2 || true
+node "$REPO/test/fixture.mjs" "$T/db.sqlite" age sess_aa11 3600000; until_states 3 || true
+check "a step that stopped mid-way: working while it is new, idle once it is an hour old" "$(states)" "idle working idle"
+node "$REPO/test/fixture.mjs" "$T/db.sqlite" notice sess_aa11; sleep 2.5
+check "a note ZCode writes in the user's voice (the goal is paused) does not read as a prompt" "$(states | wc -w | tr -d ' ') $(count 'state working')" "3 1"
+node "$REPO/test/fixture.mjs" "$T/db.sqlite" step sess_aa11 running 0; until_states 4 || true
+node "$REPO/test/fixture.mjs" "$T/db.sqlite" step sess_aa11 running 25200000; until_states 5 || true
+node "$REPO/test/fixture.mjs" "$T/db.sqlite" step sess_aa11 pending 0; until_states 6 || true
+node "$REPO/test/fixture.mjs" "$T/db.sqlite" step sess_aa11 pending 25200000; until_states 7 || true
+check "a tool at it: working, blocked while it waits — not once it is seven hours old" "$(states)" "idle working idle working idle blocked idle"
+kill $RUNTIME; wait $RUNTIME 2>/dev/null
+for i in $(seq 1 40); do [ -f "$T/serve.rc" ] && break; sleep 0.1; done
+
+echo "== serve: one viewer per session"
+sleep 30 & RUNTIME=$!
+runtime sess_aa12 "$RUNTIME"; rm -f "$T/serve.rc"; : > "$LOG"; viewer "$P2" sess_aa12
+viewer_up sess_aa12 || true
+check "a second viewer in another pane gives that pane back" "$(HERDR_PANE_ID=w1:p99 node "$SCRIPT" serve --session sess_aa12 2>&1 | head -1 | sed -E 's/^.*already shown/already shown/; s/; this.*//') | $(count 'release-agent w1:p99')" "already shown in pane $P2 | 1"
+check "...and the first viewer's pane stays the registered one" "$(field sess_aa12 pane)" "$P2"
+kill $RUNTIME; wait $RUNTIME 2>/dev/null
+for i in $(seq 1 40); do [ -f "$T/serve.rc" ] && break; sleep 0.1; done
+
+echo "== serve: dismissed by the user (Ctrl+C)"
+P3="$(field sess_aa13 pane)"
+sleep 30 & RUNTIME=$!
+echo '{"state":"idle","message":"","updatedAt":1}' > "$HERDR_ZCODE_DESKTOP_HOME/sessions/sess_aa13.json"
+runtime sess_aa13 "$RUNTIME"; : > "$OUT"; : > "$LOG"; rm -f "$T/serve.rc"; viewer "$P3" sess_aa13
+viewer_up sess_aa13 || true   # the new viewer is up
+VP="$(field sess_aa13 viewerPid)"; kill -INT "$VP" 2>/dev/null
+for i in $(seq 1 40); do [ -f "$T/serve.rc" ] && break; sleep 0.1; done
+check "viewer exits 0" "$(cat "$T/serve.rc" 2>/dev/null)" "0"
+check "pane released, tab closed, projection marked dismissed" "$(count "release-agent $P3") $(count "pane close $P3") $(mapget sess_aa13)" "1 1 {\"pane\":\"$P3\",\"dismissed\":true,\"runtimePid\":true}"
+kill $RUNTIME; wait $RUNTIME 2>/dev/null
+: > "$LOG"
+hook '{"hook_event_name":"UserPromptSubmit","session_id":"sess_aa13","cwd":"'"$T"'/proj"}'; sleep 0.5
+check "a dismissed session is not reported or recreated" "$(writes) $(count 'tab create')" "0 0"
+hook '{"hook_event_name":"SessionStart","session_id":"sess_aa13","cwd":"'"$T"'/proj"}'; sleep 0.5
+check "starting it again still does not bring the tab back" "$(writes) $(count 'tab create') $(mapget sess_aa13 | sed -E 's/.*("dismissed".*)/\1/')" "0 0 \"dismissed\":true,\"runtimePid\":true}"
+node "$SCRIPT" show aa13 > /dev/null
+P13="$(field sess_aa13 pane)"
+check "show is what brings it back" "$(mapget sess_aa13 | sed -E 's/.*("dismissed".*)/\1/')" "\"dismissed\":false,\"runtimePid\":false}"
+
+echo "== serve: no readable conversation"
+node "$SCRIPT" show cc33 > /dev/null
+PC="$(field sess_cc33 pane)"; : > "$OUT"; rm -f "$T/serve.rc"
+( ZCODE_SESSION_DB_PATH="$T/missing.sqlite" HERDR_PANE_ID="$PC" node "$SCRIPT" serve --session sess_cc33 > "$OUT" 2>&1 ) &
+for i in $(seq 1 40); do grep -q "read-only projection" "$OUT" 2>/dev/null && break; sleep 0.1; done
+check "the state alone is shown, and it says it is not a terminal" "$(plain "$OUT" | LC_ALL=C grep -c -E 'read-only projection|● idle|not a terminal')" "3"
+kill -INT "$(field sess_cc33 viewerPid)" 2>/dev/null
+
+echo "== serve: an archived session is not projected"
+sleep 30 & RUNTIME=$!
+node -e 'const fs=require("fs");const f=process.argv[1];const m=JSON.parse(fs.readFileSync(f,"utf8"));m.sess_dd44={pane:"w2:p9",workspace:"w2",cwd:"/tmp",runtimePid:Number(process.argv[2]),created:1};fs.writeFileSync(f,JSON.stringify(m))' "$HERDR_ZCODE_DESKTOP_HOME/sessions.json" "$RUNTIME"
+: > "$LOG"; rm -f "$T/serve.rc"; viewer w2:p9 sess_dd44
+for i in $(seq 1 40); do [ -f "$T/serve.rc" ] && break; sleep 0.1; done
+check "the viewer leaves at once although zcode still runs; tab closed, session forgotten" "$(cat "$T/serve.rc" 2>/dev/null) | $(count 'release-agent w2:p9') | $(count 'pane close w2:p9') | $(mapget sess_dd44)" "0 | 1 | 1 | -"
+kill $RUNTIME; wait $RUNTIME 2>/dev/null
+
+echo "== show / open: one session, to talk to"
+: > "$LOG"
+node "$SCRIPT" show bb22 > "$T/show.out" 2>&1
+P4="$(field sess_bb22 pane)"
+check "a tab in its folder's workspace, and a line that says where" "$(sed -E 's/: type.*//' "$T/show.out") | $(grep -F 'tab create' "$LOG" | sed -E 's/ --no-focus//')" "herdr-zcode-desktop: sess_bb22 in pane $P4, ready | tab create --workspace w2 --cwd $T/other --label Old other"
+check "a finished session gets a terminal of its own too" "$(grep -F 'pane run' "$LOG" | sed -E "s|'[^']*node' '[^']*' serve|node <self> serve|")" "pane run $P4 node <self> serve --session 'sess_bb22'"
+check "the same session again, at once: already open, no second terminal" "$(node "$SCRIPT" show bb22 2>&1 | sed -E 's/: type.*//') | $(count 'pane run')" "herdr-zcode-desktop: sess_bb22 in pane $P4, already open | 1"
+node "$REPO/test/fixture.mjs" "$T/db.sqlite" touch sess_bb22; : > "$LOG"
+check "...and after it changed: the same terminal, which follows it" "$(node "$SCRIPT" show bb22 2>&1 | sed -E 's/: type.*//') | $(count 'pane run')" "herdr-zcode-desktop: sess_bb22 in pane $P4, already open | 0"
+check "show: a session ZCode has open is followed" "$(node "$SCRIPT" show ee55 2>&1 | sed -E 's/: type.*//') | $(grep -F 'pane run' "$LOG" | grep -c -v -- '--once')" "herdr-zcode-desktop: sess_ee55 in pane $(field sess_ee55 pane), following it | 1"
+: > "$LOG"; ( HERDR_PANE_ID="$P4" node "$SCRIPT" serve --session sess_bb22 --once > "$OUT" 2>&1; echo $? > "$T/once.rc" )
+check "a read-only tab: prints once, leaves at once, exit 0, claiming no agent" "$(cat "$T/once.rc" 2>/dev/null) | $(count 'report-agent')" "0 | 0"
+check "with the conversation's header in the pane" "$(plain "$OUT" | head -1)" "ZCode Desktop · Old other · as it was left · pane $P4"
+check "show: a session whose folder is gone joins the leftover workspace" "$(node "$SCRIPT" show ff66 2>&1 | sed -E 's/: type.*//') | $(grep -F -c 'workspace create' "$LOG") | $(grep -F 'tab create' "$LOG" | sed -E "s|$HOME|~|; s/ --no-focus//")" "herdr-zcode-desktop: sess_ff66 in pane $(field sess_ff66 pane), ready | 0 | tab create --workspace w3 --cwd ~ --label Also gone"
+node -e 'const fs=require("fs");const f=process.argv[1];const m=JSON.parse(fs.readFileSync(f,"utf8"));delete m.sess_bb22.startedAt;fs.writeFileSync(f,JSON.stringify(m))' "$HERDR_ZCODE_DESKTOP_HOME/sessions.json"; : > "$LOG"
+check "beyond the limit the rest is read-only: printed once" "$(cd "$T/other" && HERDR_ZCODE_DESKTOP_MAX_TALKING=1 node "$SCRIPT" here 2>&1 | plain /dev/stdin | sed -E 's/ +/ /g' | tail -3 | tr '\n' '|') | $(count 'pane run') $(count --once)" "Never shown $(field sess_gg77 pane) read-only||herdr-zcode-desktop: 3 of 3 session(s) of $RT/other in workspace \"other\", those of the last 7 day(s); --all for all 3; type in a tab to talk| | 2 1"
+check "show: an abbreviated id that matches several says which ones" "$(node "$SCRIPT" show sess_aa1 2>&1; echo "rc=$?")" "herdr-zcode-desktop: 5 sessions start with sess_aa1: aa11, aa12, aa13, aa14, aa19
+rc=1"
+check "show: nothing matches" "$(node "$SCRIPT" show zzzzzz 2>&1; echo "rc=$?")" "herdr-zcode-desktop: no session zzzzzz
+rc=1"
+check "show: too short to be an id" "$(node "$SCRIPT" show ab 2>&1; echo "rc=$?")" "herdr-zcode-desktop: a session id or its first characters, e.g. b9adf698
+rc=1"
+
+echo "== here: everything of this folder, every tab ready to talk"
+: > "$LOG"
+H="$(cd "$T/proj" && node "$SCRIPT" here 2>&1 | plain /dev/stdin | sed -E 's/ +/ /g')"
+P1="$(field sess_aa11 pane)"
+P2="$(field sess_aa12 pane)"
+P13="$(field sess_aa13 pane)"
+P14="$(field sess_aa14 pane)"
+check "one line per session: where, and that it is ready" "$(echo "$H" | head -4 | tr '\n' '|')" "Proj one $P1 ready|Fourth $P14 ready|Shared · aa12 $P2 ready|Shared · aa13 $P13 ready|"
+check "and a line that says how many, of which folder, in which workspace" "$(echo "$H" | tail -1)" "herdr-zcode-desktop: 5 of 5 session(s) of $RP in workspace \"proj\", those of the last 7 day(s); --all for all 6; type in a tab to talk"
+check "each session without a terminal gets one; none prints and leaves" "$(count 'pane run') $(count --once)" "5 0"
+: > "$LOG"
+check "here again, at once: no second terminal for any" "$(cd "$T/proj" && node "$SCRIPT" here 2>&1 | plain /dev/stdin | grep -c ' ready$') $(count 'pane run')" "5 0"
+: > "$LOG"
+H="$(cd "$T/proj" && node "$SCRIPT" here --all 2>&1 | plain /dev/stdin | sed -E 's/ +/ /g')"
+check "here --all: the old ones too" "$(echo "$H" | grep -c 'Ancient')|$(echo "$H" | tail -1)|$(count 'tab create')" "1|herdr-zcode-desktop: 6 of 6 session(s) of $RP in workspace \"proj\"; type in a tab to talk|1"
+check "here: a folder without sessions says so" "$(cd "$T" && node "$SCRIPT" here 2>&1)" "herdr-zcode-desktop: no ZCode Desktop session in $RT"
+: > "$LOG"
+P19="$(field sess_aa19 pane)"
+node -e 'const fs=require("fs");const f=process.argv[1];const m=JSON.parse(fs.readFileSync(f,"utf8"));m.sess_kk00={...m.sess_aa19,pane:m.sess_aa19.pane};fs.writeFileSync(f,JSON.stringify(m))' "$HERDR_ZCODE_DESKTOP_HOME/sessions.json"
+: > "$LOG"
+check "here: a folder without a workspace gets one; a pane left in another workspace is closed and the session gets one in its folder's" "$(cd "$T/late" && node "$SCRIPT" here 2>&1 | plain /dev/stdin | sed -E 's/ +/ /g' | grep -c -E '^Late arrival w4:p2 ready$') | $(grep -c -E "^(pane close|tab create|workspace create) " "$LOG") | $(grep -E "^(pane close|tab create|workspace create) " "$LOG" | sed -E 's/ --cwd.*//' | tr '\n' '|')" "1 | 4 | workspace create|pane close $P19|tab create --workspace w4|pane close w4:p1|"
+: > "$LOG"
+check "here leaves the terminal where it is unless told; a session whose tab was closed gets a new one" "$(cd "$T/proj" && node "$SCRIPT" here --all 2>&1 | plain /dev/stdin | sed -E 's/ +/ /g' | grep -E 'Ancient' | sed -E 's/ w[0-9]:p[0-9]+ / P /') | $(count 'tab focus')" "Ancient P ready | 0"
+: > "$LOG"
+(cd "$T/proj" && node "$SCRIPT" here --focus > /dev/null 2>&1)
+T1="$(node -e 'const s=JSON.parse(require("fs").readFileSync(process.env.FAKE_STATE,"utf8"));const e=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).sess_aa11;console.log(s.paneList.find((p)=>p.pane_id===e.pane).tab_id)' "$HERDR_ZCODE_DESKTOP_HOME/sessions.json")"
+check "here --focus ends on the first session of the folder" "$(grep -F 'tab focus' "$LOG")" "tab focus $T1"
+printf '%s' '{"hook_event_name":"UserPromptSubmit","session_id":"sess_aa14"}' | HERDR_ENV=1 node "$SCRIPT"
+check "here: a session that sits in a Herdr pane is left alone" "$(cd "$T/proj" && node "$SCRIPT" here 2>&1 | plain /dev/stdin | sed -E 's/ +/ /g' | grep -E 'Fourth|herdr-zcode-desktop:' | tr '\n' '|')" "Fourth sits in a Herdr pane already|herdr-zcode-desktop: 4 of 5 session(s) of $RP in workspace \"proj\", those of the last 7 day(s); --all for all 6; type in a tab to talk|"
+
+echo "== hide"
+: > "$LOG"
+node "$SCRIPT" hide bb22 > "$T/hide.out" 2>&1
+check "a session without a terminal: released, its tab closed, marked dismissed" "$(cat "$T/hide.out") | $(count "release-agent $P4") $(count "pane close $P4") | $(mapget sess_bb22)" "herdr-zcode-desktop: sess_bb22 is hidden | 1 1 | {\"pane\":\"$P4\",\"dismissed\":true,\"runtimePid\":false}"
+sleep 30 & RUNTIME=$!
+runtime sess_aa11 "$RUNTIME"; rm -f "$T/serve.rc"; : > "$LOG"; viewer "$P1" sess_aa11
+viewer_up sess_aa11 || true
+node "$SCRIPT" hide aa11 > "$T/hide.out" 2>&1
+for i in $(seq 1 40); do [ -f "$T/serve.rc" ] && break; sleep 0.1; done
+check "a followed session: the viewer leaves, tab closed, marked dismissed" "$(cat "$T/hide.out") | $(cat "$T/serve.rc" 2>/dev/null) $(count "pane close $P1") | $(field sess_aa11 viewerPid) $(mapget sess_aa11 | sed -E 's/.*("dismissed".*)/\1/')" "herdr-zcode-desktop: sess_aa11 is hidden | 0 1 | - \"dismissed\":true,\"runtimePid\":true}"
+kill $RUNTIME; wait $RUNTIME 2>/dev/null
+check "hide: a session that was never shown" "$(node "$SCRIPT" hide sess_kk01 2>&1; echo "rc=$?")" "herdr-zcode-desktop: nothing shown matches sess_kk01
+rc=1"
+
+echo "== list"
+for s in aa14 ff66 ee55 aa11; do node "$REPO/test/fixture.mjs" "$T/db.sqlite" touch "sess_$s"; done
+L="$(node "$SCRIPT" list --limit 4 2>&1 | plain /dev/stdin | sed -E 's/ +/ /g')"
+PE="$(field sess_ee55 pane)"
+check "newest first: what is shown and where, what is open, short id, age, folder, title" "$(echo "$L" | head -4 | tr '\n' '|')" " aa11 now proj Proj one|● $PE open ee55 now gone Gone folder|● $(field sess_ff66 pane) ff66 now gone Also gone| aa14 now proj Fourth|"
+check "...and a line that says how many" "$(echo "$L" | tail -1 | sed -E 's/\. .*//')" "4 of 12 session(s), newest first"
+L="$(node "$SCRIPT" list "$T/proj" 2>&1 | plain /dev/stdin)"
+check "list of one folder: all of it, however old" "$(echo "$L" | grep -c ' proj ')|$(echo "$L" | tail -1 | sed -E 's/, newest first\. .*//')" "6|6 of 6 session(s) in $RP"
+check "list --limit 2" "$(node "$SCRIPT" list --limit 2 2>&1 | plain /dev/stdin | tail -1 | sed -E 's/, newest first\. .*//')" "2 of 12 session(s)"
+
+echo "== here: run inside a Herdr pane, the sessions come to that pane's workspace"
+: > "$LOG"
+PK="$(field sess_kk00 pane)"; PW="$(node -e 'const e=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))[process.argv[2]];const s=JSON.parse(require("fs").readFileSync(process.env.FAKE_STATE,"utf8"));console.log(s.paneList.find((p)=>p.pane_id===e.pane).workspace_id)' "$HERDR_ZCODE_DESKTOP_HOME/sessions.json" sess_ee55)"
+H="$(cd "$T/late" && HERDR_PANE_ID="$PE" node "$SCRIPT" here 2>&1 | plain /dev/stdin | sed -E 's/ +/ /g')"
+check "the tab moves from the folder's workspace to the one the command runs in" "$(echo "$H" | tr '\n' '|')|$(grep -E '^(pane close|tab create) ' "$LOG" | sed -E 's/ --no-focus//' | tr '\n' '|')" "Late arrival $(field sess_kk00 pane) ready||herdr-zcode-desktop: 1 of 1 session(s) of $RT/late in workspace \"ZCode Desktop\", those of the last 7 day(s); --all for all 1; type in a tab to talk||pane close $PK|tab create --workspace $PW --cwd $T/late --label Late arrival|"
+
+echo "== serve: a terminal that talks (keys through a pseudo-terminal)"
+sleep 300 & RUNTIME=$!
+node -e 'const fs=require("fs");const f=process.argv[1];const m=JSON.parse(fs.readFileSync(f,"utf8"));m.sess_cc33={pane:"w2:p9",workspace:"w2",cwd:"/tmp",runtimePid:Number(process.argv[2]),created:1};fs.writeFileSync(f,JSON.stringify(m))' "$HERDR_ZCODE_DESKTOP_HOME/sessions.json" "$RUNTIME"
+echo '{"state":"working","message":"running Bash","updatedAt":1}' > "$HERDR_ZCODE_DESKTOP_HOME/sessions/sess_cc33.json"
+# run_keys <keys...>: the viewer under a pseudo-terminal; once it reports (so it
+# is listening in raw mode), the keys are typed, 1.2 s apart
+run_keys() {
+  ( for i in $(seq 1 120); do grep -q -F "report-agent w2:p9" "$LOG" 2>/dev/null && break; sleep 0.1; done; sleep 0.4
+    for step in "$@"; do printf '%b' "$step"; sleep 1.2; done; sleep 1.5 ) \
+    | script -q /dev/null env HERDR_PANE_ID=w2:p9 ZCODE_SESSION_DB_PATH="$T/missing.sqlite" HERDR_ZCODE_DESKTOP_BRIDGE="$REPO/test/fake-bridge.mjs" node "$SCRIPT" serve --session sess_cc33 > "$T/pty.out" 2>&1
+  echo $? > "$T/pty.rc"
+}
+: > "$LOG"; rm -f "$T/pty.rc"
+run_keys '\033' '\004' &
+for i in $(seq 1 80); do [ -f "$T/pty.rc" ] && break; sleep 0.1; done
+check "Esc stops a running turn; Ctrl+D leaves it, exit 0, released, the tab kept" "$(grep -F 'bridge ' "$LOG" | cut -d' ' -f2) | $(cat "$T/pty.rc" 2>/dev/null) $(count 'release-agent w2:p9') $(count 'pane close w2:p9') | $(plain "$T/pty.out" | grep -c 'left the session')" "stop | 0 1 0 | 1"
+: > "$LOG"; rm -f "$T/pty.rc"
+run_keys 'FAIL hello' '\r' '\003' '\004' &
+for i in $(seq 1 80); do [ -f "$T/pty.rc" ] && break; sleep 0.1; done
+check "what is typed shows on the input line; Enter sends it; a failure is said in the pane; Ctrl+C stops while working, Ctrl+D leaves" "$(grep -F 'bridge ' "$LOG" | cut -d' ' -f2 | tr '\n' ' ') | $(plain "$T/pty.out" | grep -c -E 'could not send: ZCode Desktop is not running|› FAIL hello') | $(cat "$T/pty.rc" 2>/dev/null) $(plain "$T/pty.out" | grep -c 'left the session')" "send stop  | 2 | 0 1"
+: > "$LOG"; rm -f "$T/pty.rc"
+echo '{"state":"idle","message":"","updatedAt":2}' > "$HERDR_ZCODE_DESKTOP_HOME/sessions/sess_cc33.json"
+run_keys '\003' &
+for i in $(seq 1 80); do [ -f "$T/pty.rc" ] && break; sleep 0.1; done
+check "Ctrl+C when idle leaves" "$(grep -c -F 'bridge ' "$LOG") | $(plain "$T/pty.out" | grep -c 'left the session')" "0 | 1"
+kill $RUNTIME 2>/dev/null; wait $RUNTIME 2>/dev/null
+# a finished session (no ZCode process on it) and nobody typing: the input
+# simply ends, and the tab's viewer goes after the idle time
+echo '{"state":"idle","message":"","updatedAt":3}' > "$HERDR_ZCODE_DESKTOP_HOME/sessions/sess_cc33.json"
+node -e 'const fs=require("fs");const f=process.argv[1];const m=JSON.parse(fs.readFileSync(f,"utf8"));delete m.sess_cc33.runtimePid;fs.writeFileSync(f,JSON.stringify(m))' "$HERDR_ZCODE_DESKTOP_HOME/sessions.json"
+: > "$LOG"; rm -f "$T/pty.rc"
+( for i in $(seq 1 120); do grep -q -F "report-agent w2:p9" "$LOG" 2>/dev/null && break; sleep 0.1; done; sleep 12 ) \
+  | perl -e 'alarm 25; exec @ARGV' script -q /dev/null env HERDR_PANE_ID=w2:p9 ZCODE_SESSION_DB_PATH="$T/missing.sqlite" HERDR_ZCODE_DESKTOP_BRIDGE="$REPO/test/fake-bridge.mjs" HERDR_ZCODE_DESKTOP_IDLE_MS=1500 node "$SCRIPT" serve --session sess_cc33 > "$T/pty.out" 2>&1
+echo $? > "$T/pty.rc"
+check "asked for (HERDR_ZCODE_DESKTOP_IDLE_MS): a tab of a finished session that nobody types in gives its process up, and says how to come back" "$(cat "$T/pty.rc" 2>/dev/null) | $(plain "$T/pty.out" | grep -c 'idle for 0 minutes; .herdr-zcode-desktop open cc33. to talk again') | $(count 'release-agent w2:p9') $(count 'pane close w2:p9') | $(mapget sess_cc33)" "0 | 1 | 1 0 | {\"pane\":\"w2:p9\",\"dismissed\":false,\"runtimePid\":false}"
+
+# by default a tab never goes back to a shell on its own: four seconds of
+# nobody typing (longer than the idle time above) and it is still there
+: > "$LOG"; rm -f "$T/pty.rc"
+( for i in $(seq 1 120); do grep -q -F "report-agent w2:p9" "$LOG" 2>/dev/null && break; sleep 0.1; done; sleep 4; count 'release-agent w2:p9' > "$T/still"; printf '\004'; sleep 1.5 ) \
+  | perl -e 'alarm 25; exec @ARGV' script -q /dev/null env HERDR_PANE_ID=w2:p9 ZCODE_SESSION_DB_PATH="$T/missing.sqlite" HERDR_ZCODE_DESKTOP_BRIDGE="$REPO/test/fake-bridge.mjs" node "$SCRIPT" serve --session sess_cc33 > "$T/pty.out" 2>&1
+echo $? > "$T/pty.rc"
+check "by default a tab of a finished session stays a terminal: still there after 4 s without input; Ctrl+D is what leaves it" "$(cat "$T/still" 2>/dev/null) | $(cat "$T/pty.rc" 2>/dev/null) $(count 'release-agent w2:p9') | $(plain "$T/pty.out" | grep -c 'left the session') $(plain "$T/pty.out" | grep -c 'idle for')" "0 | 0 1 | 1 0"
+
+echo "== serve: misuse"
+check "no pane id: usage, exit 2" "$(HERDR_PANE_ID= node "$SCRIPT" serve --session sess_zz 2>&1 | head -1; echo "rc=${PIPESTATUS[0]}")" "usage: herdr-zcode-desktop serve --session <sess_id>   (inside a Herdr pane)
+rc=2"
+check "unknown session: says so, reports nothing" "$(HERDR_PANE_ID=w1:p1 node "$SCRIPT" serve --session sess_nope 2>&1 | head -1; echo "rc=$?")" "herdr-zcode-desktop: no projection is registered for sess_nope
+rc=0"
+
+echo "== install / uninstall: the hook, and a command to type"
+S="$T/setting.json"
+printf '%s' '{"plugins":{"x":1},"hooks":{"enabled":false,"events":{"Stop":[{"hooks":[{"type":"process","command":"other","args":["y"]}]}]}}}' > "$S"
+summ() { node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const e=s.hooks.events;const own=g=>g.hooks.filter(h=>h.args.includes(process.argv[2])).length;console.log(Object.entries(e).map(([k,v])=>k+"="+v.reduce((n,g)=>n+own(g),0)+"/"+v.reduce((n,g)=>n+g.hooks.length,0)).sort().join(" ")+" enabled="+s.hooks.enabled+" plugins="+JSON.stringify(s.plugins)+" timeout="+(e.Stop.at(-1).hooks[0].timeoutMs||"-"))' "$S" "$SCRIPT"; }
+node "$SCRIPT" install > "$T/install.out"
+check "exit 0" "$?" "0"
+check "one registration per event, the foreign hook kept, hooks enabled, other keys intact" "$(summ)" "PermissionRequest=1/1 PostToolUse=1/1 PostToolUseFailure=1/1 PreToolUse=1/1 SessionStart=1/1 Stop=1/2 UserPromptSubmit=1/1 enabled=true plugins={\"x\":1} timeout=3000"
+first="$(summ)"; node "$SCRIPT" install > /dev/null
+check "installing again changes nothing" "$(summ)" "$first"
+check "names a node outside a versioned install directory" "$(sed -n 3p "$T/install.out")" "herdr-zcode-desktop: node $(node -e 'const r=require("fs").realpathSync(process.execPath);for(const d of (process.env.PATH||"").split(":").concat(["/opt/homebrew/bin","/usr/local/bin",process.env.HOME+"/.local/bin"])){try{if(require("fs").realpathSync(d+"/node")===r){console.log(d+"/node");process.exit()}}catch{}}console.log(r)')"
+check "a link on PATH, named after the tool" "$(sed -n 4p "$T/install.out") | $(readlink "$BIN/herdr-zcode-desktop")" "herdr-zcode-desktop: command $BIN/herdr-zcode-desktop (here, open, new, list, doctor) | $SCRIPT"
+check "the link runs the tool" "$("$BIN/herdr-zcode-desktop" list --limit 1 > /dev/null 2>&1 && echo runs)" "runs"
+node "$SCRIPT" doctor > "$T/doctor.out" 2>&1 || true
+check "doctor: node, herdr, database, hooks, command" "$(plain "$T/doctor.out" | grep -c -E '^  ok    (node|herdr|session database|hooks|command) ')" "5"
+node "$SCRIPT" uninstall > "$T/uninstall.out"
+check "uninstall removes only ours, and the link" "$(summ) | $(sed -E 's/ from .*//; s/herdr-zcode-desktop: //' "$T/uninstall.out" | paste -sd '|' -) | $(ls "$BIN" | tr '\n' ' ')" "PermissionRequest=0/0 PostToolUse=0/0 PostToolUseFailure=0/0 PreToolUse=0/0 SessionStart=0/0 Stop=0/1 UserPromptSubmit=0/0 enabled=true plugins={\"x\":1} timeout=- | removed 7 registration(s)|command removed ($BIN/herdr-zcode-desktop) | "
+printf '%s' '{"hooks": broken' > "$S"; cp "$S" "$T/setting.bak"
+node "$SCRIPT" install 2> "$T/err.out"; rc=$?
+check "an unparsable settings file is refused and left alone" "$rc | $(grep -c 'fix it first, nothing was changed' "$T/err.out") | $(cmp -s "$S" "$T/setting.bak" && echo same || echo CHANGED)" "1 | 1 | same"
+rm -f "$S"; node "$SCRIPT" install > /dev/null
+check "a missing settings file is created" "$([ -f "$S" ] && echo created)" "created"
+node --check "$SCRIPT" 2>/dev/null && check "script parses" ok ok || check "script parses" error ok
+
+kill $OPEN 2>/dev/null
+echo; echo "passed=$pass failed=$fail"
+[ "$fail" -eq 0 ]
