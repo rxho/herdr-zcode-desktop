@@ -120,7 +120,8 @@ bash test/run.sh
 ```
 
 A fake Herdr, a temporary session database, a fake bridge. Nothing on the
-machine is touched. Verified on macOS with ZCode Desktop 4.0.0 and Herdr 0.9.5.
+machine is touched. Verified on macOS with ZCode Desktop 4.0.0 and 4.1.2, and
+Herdr 0.9.5.
 
 ## Limits
 
