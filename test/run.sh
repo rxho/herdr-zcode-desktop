@@ -321,6 +321,19 @@ echo '{"state":"blocked","message":"needs approval to run Bash","requestId":"per
   | perl -e 'alarm 25; exec @ARGV' script -q /dev/null env HERDR_PANE_ID=w2:p9 ZCODE_SESSION_DB_PATH="$T/missing.sqlite" HERDR_ZCODE_DESKTOP_BRIDGE="$REPO/test/fake-bridge.mjs" node "$SCRIPT" serve --session sess_cc33 > "$T/pty.out" 2>&1
 echo $? > "$T/pty.rc"
 check "a permission request lists its options; pressing 1 answers Allow once" "$(grep -F 'bridge answer' "$LOG" | sed -E 's/^.*\{/\{/') | $(plain "$T/pty.out" | grep -c '✓ Allow once') | $(plain "$T/pty.out" | grep -c '\[2\] Always allow in this' | sed -E 's/^[1-9][0-9]*$/shown/') | $(cat "$T/pty.rc" 2>/dev/null)" "{\"requestId\":\"perm_test\",\"optionId\":\"allow_once\"} | 1 | shown | 0"
+echo '{"state":"idle","message":"","updatedAt":4}' > "$HERDR_ZCODE_DESKTOP_HOME/sessions/sess_cc33.json"
+: > "$LOG"; rm -f "$T/pty.rc" "$T/cursor"
+( for i in $(seq 1 120); do grep -q -F "report-agent w2:p9" "$LOG" 2>/dev/null && break; sleep 0.1; done
+  grep -q -F $'\x1b[?25h' "$T/pty.out" 2>/dev/null && echo visible > "$T/cursor"
+  printf '\017'
+  for i in $(seq 1 80); do grep -q -F "bridge config" "$LOG" 2>/dev/null && break; sleep 0.1; done
+  sleep 0.4; printf '\033[B\r'; sleep 1.2; printf '\020'
+  for i in $(seq 1 80); do [ "$(grep -c -F 'bridge config' "$LOG")" -ge 2 ] && break; sleep 0.1; done
+  sleep 0.4; printf '4'; sleep 1.2; printf '\004'; sleep 1.5 ) \
+  | perl -e 'alarm 25; exec @ARGV' script -q /dev/null env HERDR_PANE_ID=w2:p9 ZCODE_SESSION_DB_PATH="$T/missing.sqlite" HERDR_ZCODE_DESKTOP_BRIDGE="$REPO/test/fake-bridge.mjs" node "$SCRIPT" serve --session sess_cc33 > "$T/pty.out" 2>&1
+echo $? > "$T/pty.rc"
+check "the cursor is visible while the tab is in use, not only after leaving" "$(cat "$T/cursor" 2>/dev/null)" "visible"
+check "Ctrl+O changes provider/model; Ctrl+P then 4 changes approval to Full access" "$(grep -F 'bridge ' "$LOG" | cut -d' ' -f2 | tr '\n' ' ') | $(grep -F 'bridge set-model ' "$LOG" | cut -d' ' -f5-) | $(grep -F 'bridge set-mode ' "$LOG" | cut -d' ' -f5-) | $(plain "$T/pty.out" | grep -c '✓ Approval mode: Full access') | $(cat "$T/pty.rc" 2>/dev/null)" "config set-model config set-mode  | {\"modelSelection\":{\"providerId\":\"provider\",\"modelId\":\"new\",\"options\":{\"reasoningLevel\":\"max\"}}} | {\"mode\":\"yolo\"} | 1 | 0"
 kill $RUNTIME 2>/dev/null; wait $RUNTIME 2>/dev/null
 # a finished session (no ZCode process on it) and nobody typing: the input
 # simply ends, and the tab's viewer goes after the idle time

@@ -19,10 +19,13 @@
 // a sturdier channel (a plugin extension, say) would replace this file alone.
 //
 //   node desktop-bridge.mjs doctor <session> <workspace>
+//   node desktop-bridge.mjs config <session> <workspace>   available models and approval modes
 //   node desktop-bridge.mjs permission <session> <workspace>   pending approval request and its options
 //   node desktop-bridge.mjs send   <session> <workspace>   {"text": "..."} on stdin
 //   node desktop-bridge.mjs stop   <session> <workspace>
 //   node desktop-bridge.mjs answer <session> <workspace>   {"requestId": "...", "optionId": "..."} on stdin
+//   node desktop-bridge.mjs set-model <session> <workspace>  {"modelSelection": {"providerId": "...", "modelId": "..."}} on stdin
+//   node desktop-bridge.mjs set-mode <session> <workspace>   {"mode": "build|guarded|plan|yolo"} on stdin
 //   node desktop-bridge.mjs new    -        <workspace>   {"text": "..."} on stdin: a new session in the Desktop
 //
 // The result is one line of JSON on stdout; a failure is a non-zero exit and
@@ -98,7 +101,7 @@ async function inRenderer(input) {
     return Array.isArray(listed?.items) ? listed.items : [];
   };
   const findTask = async () => (await listTasks(input.workspace)).find((task) => task?.taskId === input.session) || null;
-  const result = { ok: true, op: input.op, methods: ["resumeTask", "sendPrompt", "stopGeneration", "respondPermission"].filter((name) => typeof tasks[name] === "function") };
+  const result = { ok: true, op: input.op, methods: ["resumeTask", "sendPrompt", "stopGeneration", "respondPermission", "getTaskConfigOptions", "setModel", "setMode"].filter((name) => typeof tasks[name] === "function") };
 
   if (input.op === "doctor") {
     const task = await findTask();
@@ -111,6 +114,8 @@ async function inRenderer(input) {
     return {
       ...result, task, scopes, shape,
       services: Object.keys(services).filter((name) => /workspace|task|session|agent|project/i.test(name)),
+      taskMethods: Object.keys(tasks).filter((name) => /model|mode|config|provider/i.test(name)),
+      configOptions: task && typeof tasks.getTaskConfigOptions === "function" ? await tasks.getTaskConfigOptions({ taskId: task.taskId }).catch((error) => ({ error: String(error?.message || error) })) : null,
       near: (await listTasks(input.workspace).catch(() => [])).slice(0, 8).map((item) => ({ taskId: String(item.taskId).slice(0, 18), title: item.title, status: item.status })),
     };
   }
@@ -123,9 +128,11 @@ async function inRenderer(input) {
   }
   const task = await findTask();
   if (!task) throw new Error(`ZCode Desktop does not list ${input.session} under ${input.workspace}`);
+  if (input.op === "config") {
+    return { ...result, options: await tasks.getTaskConfigOptions({ taskId: task.taskId }) };
+  }
   if (input.op === "permission") {
-    const snapshot = await tasks.getTaskSnapshot({ taskId: task.taskId, ...scope, clientMode: "desktop-continuous", messageLimit: 1 });
-    const pending = Array.isArray(snapshot?.runtime?.pendingPermissions) ? snapshot.runtime.pendingPermissions
+    const snapshot = await tasks.getTaskSnapshot({ taskId: task.taskId, ...scope, clientMode: "desktop-continuous", messageLimit: 1 });    const pending = Array.isArray(snapshot?.runtime?.pendingPermissions) ? snapshot.runtime.pendingPermissions
       : Array.isArray(snapshot?.pendingPermissions) ? snapshot.pendingPermissions : [];
     const requests = pending.map((request) => {
       const raw = request.raw ?? request;
@@ -154,6 +161,13 @@ async function inRenderer(input) {
   if (input.op === "answer") {
     await tasks.respondPermission({ taskId: task.taskId, requestId: input.requestId, optionId: input.optionId, ...scope });
     return result;
+  }
+  if (input.op === "set-model") {
+    return { ...result, options: await tasks.setModel({ taskId: task.taskId, modelSelection: input.modelSelection }) };
+  }
+  if (input.op === "set-mode") {
+    await tasks.setMode({ taskId: task.taskId, mode: input.mode });
+    return { ...result, options: await tasks.getTaskConfigOptions({ taskId: task.taskId }) };
   }
   throw new Error(`unknown operation ${input.op}`);
 }
@@ -278,12 +292,14 @@ async function run(input, payload) {
 const [op, session, workspace, ...more] = process.argv.slice(2);
 try {
   const id = op === "new" ? "sess_new" : session;
-  if (!["doctor", "permission", "send", "stop", "answer", "new"].includes(op) || !/^sess_[A-Za-z0-9_-]{1,128}$/.test(id) || !workspace?.startsWith("/")) {
-    throw new Error("usage: desktop-bridge.mjs <doctor|permission|new|send|stop|answer> <sess_id|-> <workspace path>");
+  if (!["doctor", "config", "permission", "send", "stop", "answer", "set-model", "set-mode", "new"].includes(op) || !/^sess_[A-Za-z0-9_-]{1,128}$/.test(id) || !workspace?.startsWith("/")) {
+    throw new Error("usage: desktop-bridge.mjs <doctor|config|permission|new|send|stop|answer|set-model|set-mode> <sess_id|-> <workspace path>");
   }
-  const payload = ["send", "answer", "new"].includes(op) ? await readStdin() : {};
+  const payload = ["send", "answer", "set-model", "set-mode", "new"].includes(op) ? await readStdin() : {};
   if (["send", "new"].includes(op) && typeof payload.text !== "string") throw new Error(`${op} needs {\"text\": \"...\"} on stdin`);
   if (op === "answer" && (!payload.requestId || !payload.optionId)) throw new Error("answer needs {\"requestId\", \"optionId\"} on stdin");
+  if (op === "set-model" && (!payload.modelSelection?.providerId || !payload.modelSelection?.modelId)) throw new Error("set-model needs {\"modelSelection\":{\"providerId\",\"modelId\"}} on stdin");
+  if (op === "set-mode" && !["build", "guarded", "plan", "yolo"].includes(payload.mode)) throw new Error("set-mode needs {\"mode\":\"build|guarded|plan|yolo\"} on stdin");
   const result = await run({ op, session: id, workspace, more }, payload);
   process.stdout.write(`${JSON.stringify(result)}\n`);
 } catch (error) {

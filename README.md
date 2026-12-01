@@ -71,6 +71,8 @@ Done, it works.
 | **Esc** | stop the running turn |
 | **Ctrl+C** | stop while a turn runs; leave when idle |
 | **Ctrl+D** | leave; the conversation stays in the tab |
+| **Ctrl+O** | choose a provider and model |
+| **Ctrl+P** | choose the approval mode |
 | **↑ / ↓** | earlier prompts |
 | paste | line breaks are kept |
 
@@ -81,6 +83,11 @@ When ZCode asks for approval, the tab lists the same options as Desktop:
 ```
 
 Press the number next to an option. Nothing is approved until you choose.
+
+Ctrl+O lists the available providers and models. Ctrl+P lists the approval
+modes; choose **Full access** (`yolo`) to run tools with fewer confirmations.
+Both lists support ↑↓ and Enter, or a number key. Esc closes the list without
+changing anything.
 
 ## After a ZCode upgrade
 
@@ -101,8 +108,8 @@ Each session is a Herdr tab in the workspace of its folder (the workspace
 whose first pane was opened there, or whose label is the folder name). The
 conversation is read from `~/.zcode/cli/db/db.sqlite` (read-only). Send, stop,
 approval answers and new go through `desktop-bridge.mjs`, which reaches the
-Desktop window's own `sendPrompt` / `stopGeneration` / `respondPermission` —
-the step most likely to break on an upgrade.
+Desktop window's own `sendPrompt` / `stopGeneration` / `respondPermission` /
+`setModel` / `setMode` — the step most likely to break on an upgrade.
 
 State lives in `~/.local/state/herdr-zcode-desktop/`.
 

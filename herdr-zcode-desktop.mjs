@@ -853,7 +853,7 @@ function release(pane) {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const HINT_READ = "Mirrors a ZCode Desktop session; work in the ZCode app, not here. Ctrl+C dismisses.";
-const HINT_TALK = "Talks to the ZCode Desktop session itself: type, Enter sends · Esc stops a running turn · Ctrl+D leaves (Ctrl+C when idle).";
+const HINT_TALK = "Talks to the ZCode Desktop session itself: type, Enter sends · Esc stops a running turn · Ctrl+D leaves (Ctrl+C when idle) · Ctrl+O model · Ctrl+P approval.";
 
 function header(entry, view) {
   return "\x1b[2J\x1b[H\x1b[?25l" +
@@ -885,6 +885,24 @@ function desktop(op, session, workspace, payload) {
     child.stderr.on("data", (chunk) => { err += chunk; });
     child.stdin.end(payload ? JSON.stringify(payload) : "");
   });
+}
+
+function parseModelSelection(value) {
+  const slash = value.indexOf("/");
+  const providerId = value.slice(0, slash);
+  const model = value.slice(slash + 1);
+  const dollar = model.indexOf("$");
+  return {
+    providerId,
+    modelId: dollar === -1 ? model : model.slice(0, dollar),
+    ...(dollar > 0 ? { options: { reasoningLevel: model.slice(dollar + 1) } } : {}),
+  };
+}
+
+function modelSelectionFor(option) {
+  const selection = parseModelSelection(option.value);
+  if (!selection.options && option.modelDefaultThoughtLevel) selection.options = { reasoningLevel: option.modelDefaultThoughtLevel };
+  return selection;
 }
 
 // What the session's newest message says about the turn. The hooks do not
@@ -936,8 +954,58 @@ function terminal(bridge) {
   const view = bridge.view;
   let left = false;
   let touchedAt = 0;
+  let picker;
+  let pickerGeneration = 0;
+
+  const pickerLabel = (option) => `${option.name || option.value}${option.modelProviderName ? ` · ${option.modelProviderName}` : ""}`;
+  const closePicker = () => { picker = undefined; pickerGeneration += 1; };
+  const openPicker = async (kind) => {
+    const generation = ++pickerGeneration;
+    picker = { kind, loading: true, options: [], selected: 0 };
+    const reply = await bridge.config();
+    if (generation !== pickerGeneration) return;
+    const config = reply.ok && reply.options?.find((item) => item.id === kind);
+    if (!config) {
+      closePicker();
+      append(`\n${RED}could not read ${kind} options: ${clean(reply.error || "not available")}${RESET}\n`);
+      return;
+    }
+    const selected = Math.max(0, config.options.findIndex((option) => option.value === config.currentValue));
+    picker = { kind, options: config.options, selected, applying: false };
+    const title = kind === "model" ? "Model / provider" : "Approval mode";
+    append(`\n${DIM}${title} — ↑↓ choose, Enter applies, Esc closes${RESET}\n` + config.options.map((option, index) =>
+      `${DIM}${String(index + 1).padStart(2)}  ${oneLine(pickerLabel(option), 70)}${option.value === config.currentValue ? "  (current)" : ""}${RESET}\n`,
+    ).join(""));
+  };
+  const applyPicker = async () => {
+    if (!picker || picker.loading || picker.applying) return;
+    const current = picker;
+    const option = current.options[current.selected];
+    if (!option) return;
+    current.applying = true;
+    const reply = await bridge.choose(current.kind, option);
+    if (picker !== current) return;
+    if (!reply.ok) {
+      current.applying = false;
+      append(`\n${RED}could not change ${current.kind}: ${clean(reply.error)}${RESET}\n`);
+      return;
+    }
+    closePicker();
+    append(`\n${DIM}✓ ${current.kind === "model" ? "Model" : "Approval mode"}: ${clean(pickerLabel(option))}${RESET}\n`);
+  };
+  const movePicker = (step) => {
+    if (!picker?.options.length) return;
+    picker.selected = (picker.selected + step + picker.options.length) % picker.options.length;
+  };
 
   const prefix = () => {
+    if (picker) {
+      const title = picker.kind === "model" ? "model" : "approval";
+      if (picker.loading) return `${CYAN}● ${title}${RESET} ${DIM}loading…${RESET} `;
+      if (picker.applying) return `${CYAN}● ${title}${RESET} ${DIM}applying…${RESET} `;
+      const option = picker.options[picker.selected];
+      return `${CYAN}● ${title}${RESET} ${DIM}[${picker.selected + 1}/${picker.options.length}]${RESET} ${BOLD}${oneLine(option ? pickerLabel(option) : "no options", 52)}${RESET} ${DIM}↑↓ Enter Esc${RESET} ${CYAN}›${RESET} `;
+    }
     const color = COLORS[view.state] || DIM;
     let note = "";
     if (view.state === "working" && view.message) note = ` ${DIM}${clean(view.message)}${RESET}`;
@@ -965,7 +1033,7 @@ function terminal(bridge) {
       for (let i = Math.min(cursor, end) - 1; i >= 0; i--) { if (before + cells[i] > room - after) { start = i + 1; break; } before += cells[i]; }
     }
     const afterCells = cells.slice(cursor, end).reduce((a, b) => a + b, 0);
-    out(`\x1b[${rows()};1H\x1b[K${head}${shown(chars.slice(start, end))}${afterCells ? `\x1b[${afterCells}D` : ""}`);
+    out(`\x1b[${rows()};1H\x1b[K${head}${shown(chars.slice(start, end))}${afterCells ? `\x1b[${afterCells}D` : ""}\x1b[?25h`);
   };
   const widthOf = (text) => [...text].reduce((n, char) => n + cellsOf(char), 0);
 
@@ -982,7 +1050,10 @@ function terminal(bridge) {
     draw();
     bridge.send(text);
   };
-  const stop = () => { if (view.state === "working" || view.state === "blocked") bridge.stop(); };
+  const stop = () => {
+    if (picker) { closePicker(); return; }
+    if (view.state === "working" || view.state === "blocked") bridge.stop();
+  };
   const leave = () => { left = true; bridge.leave(); };
   const insert = (text) => {
     const add = [...text];
@@ -990,6 +1061,19 @@ function terminal(bridge) {
     cursor += add.length;
   };
   const key = (char) => {
+    if (picker) {
+      if (char === "\r" || char === "\n") return applyPicker();
+      if (char === "\x03") return closePicker();
+      if (char === "\x0e") return movePicker(1);
+      if (char === "\x10") return movePicker(-1);
+      if (/^[1-9]$/.test(char)) {
+        const index = Number(char) - 1;
+        if (index < picker.options.length) { picker.selected = index; return applyPicker(); }
+      }
+      return;
+    }
+    if (char === "\x0f") return openPicker("model"); // Ctrl+O
+    if (char === "\x10") return openPicker("mode"); // Ctrl+P
     if (view.state === "blocked" && !view.permission?.answering && chars.length === 0 && /^[1-9]$/.test(char)) {
       const option = view.permission?.options?.[Number(char) - 1];
       if (option) { bridge.answer(option); return; }
@@ -1006,7 +1090,7 @@ function terminal(bridge) {
       case "\x02": cursor = Math.max(0, cursor - 1); return;
       case "\x06": cursor = Math.min(chars.length, cursor + 1); return;
       case "\x0c": out("\x1b8\x1b[0J\x1b7"); return;
-      case "\x0e": case "\x10": return recallKey(char === "\x10" ? -1 : 1);
+      case "\x0e": return recallKey(1);
       default: if (char >= " " || char === "\t") insert(char === "\t" ? "  " : char);
     }
   };
@@ -1019,8 +1103,8 @@ function terminal(bridge) {
   };
   const csi = (sequence) => {
     const last = sequence.at(-1);
-    if (last === "A") return recallKey(-1);
-    if (last === "B") return recallKey(1);
+    if (last === "A") return picker ? movePicker(-1) : recallKey(-1);
+    if (last === "B") return picker ? movePicker(1) : recallKey(1);
     if (last === "C") return key("\x06");
     if (last === "D") return key("\x02");
     if (last === "H" || sequence === "\x1b[1~" || sequence === "\x1b[7~") return key("\x01");
@@ -1061,6 +1145,7 @@ function terminal(bridge) {
     }
   };
   const onKey = (chunk) => { touchedAt = Date.now(); feed(chunk); draw(); };
+  const append = (text) => { out(`\x1b8${text}\x1b7`); draw(); };
 
   return {
     get left() { return left; },
@@ -1076,9 +1161,10 @@ function terminal(bridge) {
       process.stdout.on("resize", onResize);
       draw();
     },
-    append(text) { out(`\x1b8${text}\x1b7`); draw(); },
+    append,
     refresh: draw,
     end() {
+      closePicker();
       clearTimeout(escTimer);
       input.removeListener("data", onKey);
       process.stdout.removeListener("resize", onResize);
@@ -1213,6 +1299,10 @@ async function serve(id, once) {
         client?.refresh();
       },
       leave: () => { leaving = true; },
+      config: () => desktop("config", id, sessionMeta(db, id)?.directory ?? entry.cwd),
+      choose: (kind, option) => kind === "model"
+        ? desktop("set-model", id, sessionMeta(db, id)?.directory ?? entry.cwd, { modelSelection: modelSelectionFor(option) })
+        : desktop("set-mode", id, sessionMeta(db, id)?.directory ?? entry.cwd, { mode: option.value }),
     });
     client.start();
   }

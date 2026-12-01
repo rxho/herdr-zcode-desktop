@@ -9,7 +9,20 @@ for await (const chunk of process.stdin) input += chunk;
 let payload = {};
 try { payload = input ? JSON.parse(input) : {}; } catch { /* none */ }
 appendFileSync(process.env.FAKE_LOG, `bridge ${op} ${session} ${workspace} ${JSON.stringify(payload)}\n`);
-if (op === "permission") {
+if (op === "config") {
+  process.stdout.write(`${JSON.stringify({ ok: true, op, options: [
+    { id: "model", currentValue: "provider/old", options: [
+      { value: "provider/old", name: "Old model", modelProviderName: "Provider A", modelDefaultThoughtLevel: "max" },
+      { value: "provider/new", name: "New model", modelProviderName: "Provider B", modelDefaultThoughtLevel: "max" },
+    ] },
+    { id: "mode", currentValue: "build", options: [
+      { value: "build", name: "Ask before changes" },
+      { value: "guarded", name: "Autonomous mode" },
+      { value: "plan", name: "Plan mode" },
+      { value: "yolo", name: "Full access" },
+    ] },
+  ] })}\n`);
+} else if (op === "permission") {
   process.stdout.write(`${JSON.stringify({ ok: true, op, requests: [{
     requestId: "perm_test", toolName: "Bash", reason: "Bash needs approval",
     options: [
