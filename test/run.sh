@@ -21,7 +21,7 @@ pass=0; fail=0
 check() { if [ "$2" = "$3" ]; then pass=$((pass+1)); echo "  ok   $1"; else fail=$((fail+1)); echo "  FAIL $1"; echo "         got:  $2"; echo "         want: $3"; fi; }
 
 # hook <payload-json> [extra env as KEY=VAL ...]
-hook() { local payload="$1"; shift; printf '%s' "$payload" | env "$@" node "$SCRIPT"; }
+hook() { local payload="$1"; shift; printf '%s' "$payload" | env "$@" node "$SCRIPT" hook; }
 # wait until the detached report child has logged the wanted text
 wait_for() { local i; for i in $(seq 1 60); do grep -q -F -- "$1" "$LOG" && return 0; sleep 0.1; done; return 1; }
 count() { grep -c -F -- "$1" "$LOG"; }
@@ -35,6 +35,12 @@ viewer() { ( HERDR_PANE_ID="$1" node "$SCRIPT" serve --session "$2" > "$OUT" 2>&
 viewer_up() { local i; for i in $(seq 1 80); do [ "$(field "$1" viewerPid)" != "-" ] && return 0; sleep 0.1; done; return 1; }
 runtime() { node -e 'const fs=require("fs");const f=process.argv[1];const m=JSON.parse(fs.readFileSync(f,"utf8"));m[process.argv[2]].runtimePid=Number(process.argv[3]);fs.writeFileSync(f,JSON.stringify(m))' "$HERDR_ZCODE_DESKTOP_HOME/sessions.json" "$1" "$2"; }
 RP="$(cd "$T/proj" && pwd -P)"; RT="$(cd "$T" && pwd -P)"
+
+echo "== command line"
+check "help starts with the current-folder command" "$(node "$SCRIPT" --help | sed -n 2p)" "  herdr-zcode-desktop [--all | --days N] [--focus | --no-focus]"
+check "version comes from the package" "$(node "$SCRIPT" --version)" "$(node -p 'require(process.argv[1]).version' "$REPO/package.json")"
+check "here is not retained as an alias" "$(node "$SCRIPT" here 2>&1; echo "rc=$?")" "herdr-zcode-desktop: unknown command \"here\"; run herdr-zcode-desktop --help
+rc=1"
 
 echo "== hook: a session that starts is not shown"
 hook '{"hook_event_name":"SessionStart","session_id":"sess_aa11","cwd":"'"$T"'/proj"}'
@@ -62,7 +68,7 @@ hook '{"hook_event_name":"UserPromptSubmit","session_id":"../x; rm -rf"}'; sleep
 check "malformed session id" "$(writes)" "0"
 hook '{"hook_event_name":"Notification","session_id":"sess_aa11"}'; sleep 0.4
 check "unknown event" "$(writes)" "0"
-printf 'not json' | node "$SCRIPT"; check "invalid JSON: exit 0" "$?" "0"
+(cd "$T/proj" && printf 'not json' | node "$SCRIPT"); check "legacy hook with invalid JSON: exit 0, no folder projection" "$? $(writes)" "0 0"
 
 echo "== hook: no Herdr running"
 : > "$LOG"
@@ -75,9 +81,9 @@ hook '{"hook_event_name":"SessionStart","session_id":"sess_uu77","cwd":"'"$T"'/p
 for i in $(seq 1 40); do [ -f "$HERDR_ZCODE_DESKTOP_HOME/sessions/sess_uu77.json" ] && [ -f "$HERDR_ZCODE_DESKTOP_HOME/sessions/sess_uu78.json" ] && break; sleep 0.1; done
 check "neither is shown" "$(mapget sess_uu77) $(mapget sess_uu78)" "- -"
 
-echo "== here: the sessions of this folder, on request"
+echo "== default command: the sessions of this folder, on request"
 : > "$LOG"
-H="$(cd "$T/proj" && node "$SCRIPT" here 2>&1 | plain /dev/stdin | sed -E 's/ +/ /g')"
+H="$(cd "$T/proj" && node "$SCRIPT" 2>&1 | plain /dev/stdin | sed -E 's/ +/ /g')"
 P1="$(field sess_aa11 pane)"
 P2="$(field sess_aa12 pane)"
 P13="$(field sess_aa13 pane)"
@@ -220,7 +226,7 @@ check "a read-only tab: prints once, leaves at once, exit 0, claiming no agent" 
 check "with the conversation's header in the pane" "$(plain "$OUT" | head -1)" "ZCode Desktop · Old other · as it was left · pane $P4"
 check "show: a session whose folder is gone joins the leftover workspace" "$(node "$SCRIPT" show ff66 2>&1 | sed -E 's/: type.*//') | $(grep -F -c 'workspace create' "$LOG") | $(grep -F 'tab create' "$LOG" | sed -E "s|$HOME|~|; s/ --no-focus//")" "herdr-zcode-desktop: sess_ff66 in pane $(field sess_ff66 pane), ready | 0 | tab create --workspace w3 --cwd ~ --label Also gone"
 node -e 'const fs=require("fs");const f=process.argv[1];const m=JSON.parse(fs.readFileSync(f,"utf8"));delete m.sess_bb22.startedAt;fs.writeFileSync(f,JSON.stringify(m))' "$HERDR_ZCODE_DESKTOP_HOME/sessions.json"; : > "$LOG"
-check "beyond the limit the rest is read-only: printed once" "$(cd "$T/other" && HERDR_ZCODE_DESKTOP_MAX_TALKING=1 node "$SCRIPT" here 2>&1 | plain /dev/stdin | sed -E 's/ +/ /g' | tail -3 | tr '\n' '|') | $(count 'pane run') $(count --once)" "Never shown $(field sess_gg77 pane) read-only||herdr-zcode-desktop: 3 of 3 session(s) of $RT/other in workspace \"other\", those of the last 7 day(s); --all for all 3; type in a tab to talk| | 2 1"
+check "beyond the limit the rest is read-only: printed once" "$(cd "$T/other" && HERDR_ZCODE_DESKTOP_MAX_TALKING=1 node "$SCRIPT" 2>&1 | plain /dev/stdin | sed -E 's/ +/ /g' | tail -3 | tr '\n' '|') | $(count 'pane run') $(count --once)" "Never shown $(field sess_gg77 pane) read-only||herdr-zcode-desktop: 3 of 3 session(s) of $RT/other in workspace \"other\", those of the last 7 day(s); --all for all 3; type in a tab to talk| | 2 1"
 check "show: an abbreviated id that matches several says which ones" "$(node "$SCRIPT" show sess_aa1 2>&1; echo "rc=$?")" "herdr-zcode-desktop: 5 sessions start with sess_aa1: aa11, aa12, aa13, aa14, aa19
 rc=1"
 check "show: nothing matches" "$(node "$SCRIPT" show zzzzzz 2>&1; echo "rc=$?")" "herdr-zcode-desktop: no session zzzzzz
@@ -228,9 +234,9 @@ rc=1"
 check "show: too short to be an id" "$(node "$SCRIPT" show ab 2>&1; echo "rc=$?")" "herdr-zcode-desktop: a session id or its first characters, e.g. b9adf698
 rc=1"
 
-echo "== here: everything of this folder, every tab ready to talk"
+echo "== default command: everything of this folder, every tab ready to talk"
 : > "$LOG"
-H="$(cd "$T/proj" && node "$SCRIPT" here 2>&1 | plain /dev/stdin | sed -E 's/ +/ /g')"
+H="$(cd "$T/proj" && node "$SCRIPT" 2>&1 | plain /dev/stdin | sed -E 's/ +/ /g')"
 P1="$(field sess_aa11 pane)"
 P2="$(field sess_aa12 pane)"
 P13="$(field sess_aa13 pane)"
@@ -239,24 +245,24 @@ check "one line per session: where, and that it is ready" "$(echo "$H" | head -4
 check "and a line that says how many, of which folder, in which workspace" "$(echo "$H" | tail -1)" "herdr-zcode-desktop: 5 of 5 session(s) of $RP in workspace \"proj\", those of the last 7 day(s); --all for all 6; type in a tab to talk"
 check "each session without a terminal gets one; none prints and leaves" "$(count 'pane run') $(count --once)" "5 0"
 : > "$LOG"
-check "here again, at once: no second terminal for any" "$(cd "$T/proj" && node "$SCRIPT" here 2>&1 | plain /dev/stdin | grep -c ' ready$') $(count 'pane run')" "5 0"
+check "default command again, at once: no second terminal for any" "$(cd "$T/proj" && node "$SCRIPT" 2>&1 | plain /dev/stdin | grep -c ' ready$') $(count 'pane run')" "5 0"
 : > "$LOG"
-H="$(cd "$T/proj" && node "$SCRIPT" here --all 2>&1 | plain /dev/stdin | sed -E 's/ +/ /g')"
-check "here --all: the old ones too" "$(echo "$H" | grep -c 'Ancient')|$(echo "$H" | tail -1)|$(count 'tab create')" "1|herdr-zcode-desktop: 6 of 6 session(s) of $RP in workspace \"proj\"; type in a tab to talk|1"
-check "here: a folder without sessions says so" "$(cd "$T" && node "$SCRIPT" here 2>&1)" "herdr-zcode-desktop: no ZCode Desktop session in $RT"
+H="$(cd "$T/proj" && node "$SCRIPT" --all 2>&1 | plain /dev/stdin | sed -E 's/ +/ /g')"
+check "default command --all: the old ones too" "$(echo "$H" | grep -c 'Ancient')|$(echo "$H" | tail -1)|$(count 'tab create')" "1|herdr-zcode-desktop: 6 of 6 session(s) of $RP in workspace \"proj\"; type in a tab to talk|1"
+check "default command: a folder without sessions says so" "$(cd "$T" && node "$SCRIPT" 2>&1)" "herdr-zcode-desktop: no ZCode Desktop session in $RT"
 : > "$LOG"
 P19="$(field sess_aa19 pane)"
 node -e 'const fs=require("fs");const f=process.argv[1];const m=JSON.parse(fs.readFileSync(f,"utf8"));m.sess_kk00={...m.sess_aa19,pane:m.sess_aa19.pane};fs.writeFileSync(f,JSON.stringify(m))' "$HERDR_ZCODE_DESKTOP_HOME/sessions.json"
 : > "$LOG"
-check "here: a folder without a workspace gets one; a pane left in another workspace is closed and the session gets one in its folder's" "$(cd "$T/late" && node "$SCRIPT" here 2>&1 | plain /dev/stdin | sed -E 's/ +/ /g' | grep -c -E '^Late arrival w4:p2 ready$') | $(grep -c -E "^(pane close|tab create|workspace create) " "$LOG") | $(grep -E "^(pane close|tab create|workspace create) " "$LOG" | sed -E 's/ --cwd.*//' | tr '\n' '|')" "1 | 4 | workspace create|pane close $P19|tab create --workspace w4|pane close w4:p1|"
+check "default command: a folder without a workspace gets one; a pane left in another workspace is closed and the session gets one in its folder's" "$(cd "$T/late" && node "$SCRIPT" 2>&1 | plain /dev/stdin | sed -E 's/ +/ /g' | grep -c -E '^Late arrival w4:p2 ready$') | $(grep -c -E "^(pane close|tab create|workspace create) " "$LOG") | $(grep -E "^(pane close|tab create|workspace create) " "$LOG" | sed -E 's/ --cwd.*//' | tr '\n' '|')" "1 | 4 | workspace create|pane close $P19|tab create --workspace w4|pane close w4:p1|"
 : > "$LOG"
-check "here leaves the terminal where it is unless told; a session whose tab was closed gets a new one" "$(cd "$T/proj" && node "$SCRIPT" here --all 2>&1 | plain /dev/stdin | sed -E 's/ +/ /g' | grep -E 'Ancient' | sed -E 's/ w[0-9]:p[0-9]+ / P /') | $(count 'tab focus')" "Ancient P ready | 0"
+check "default command leaves the terminal where it is unless told; a session whose tab was closed gets a new one" "$(cd "$T/proj" && node "$SCRIPT" --all 2>&1 | plain /dev/stdin | sed -E 's/ +/ /g' | grep -E 'Ancient' | sed -E 's/ w[0-9]:p[0-9]+ / P /') | $(count 'tab focus')" "Ancient P ready | 0"
 : > "$LOG"
-(cd "$T/proj" && node "$SCRIPT" here --focus > /dev/null 2>&1)
+(cd "$T/proj" && node "$SCRIPT" --focus > /dev/null 2>&1)
 T1="$(node -e 'const s=JSON.parse(require("fs").readFileSync(process.env.FAKE_STATE,"utf8"));const e=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).sess_aa11;console.log(s.paneList.find((p)=>p.pane_id===e.pane).tab_id)' "$HERDR_ZCODE_DESKTOP_HOME/sessions.json")"
-check "here --focus ends on the first session of the folder" "$(grep -F 'tab focus' "$LOG")" "tab focus $T1"
+check "default command --focus ends on the first session of the folder" "$(grep -F 'tab focus' "$LOG")" "tab focus $T1"
 printf '%s' '{"hook_event_name":"UserPromptSubmit","session_id":"sess_aa14"}' | HERDR_ENV=1 node "$SCRIPT"
-check "here: a session that sits in a Herdr pane is left alone" "$(cd "$T/proj" && node "$SCRIPT" here 2>&1 | plain /dev/stdin | sed -E 's/ +/ /g' | grep -E 'Fourth|herdr-zcode-desktop:' | tr '\n' '|')" "Fourth sits in a Herdr pane already|herdr-zcode-desktop: 4 of 5 session(s) of $RP in workspace \"proj\", those of the last 7 day(s); --all for all 6; type in a tab to talk|"
+check "default command: a session that sits in a Herdr pane is left alone" "$(cd "$T/proj" && node "$SCRIPT" 2>&1 | plain /dev/stdin | sed -E 's/ +/ /g' | grep -E 'Fourth|herdr-zcode-desktop:' | tr '\n' '|')" "Fourth sits in a Herdr pane already|herdr-zcode-desktop: 4 of 5 session(s) of $RP in workspace \"proj\", those of the last 7 day(s); --all for all 6; type in a tab to talk|"
 
 echo "== hide"
 : > "$LOG"
@@ -282,10 +288,10 @@ L="$(node "$SCRIPT" list "$T/proj" 2>&1 | plain /dev/stdin)"
 check "list of one folder: all of it, however old" "$(echo "$L" | grep -c ' proj ')|$(echo "$L" | tail -1 | sed -E 's/, newest first\. .*//')" "6|6 of 6 session(s) in $RP"
 check "list --limit 2" "$(node "$SCRIPT" list --limit 2 2>&1 | plain /dev/stdin | tail -1 | sed -E 's/, newest first\. .*//')" "2 of 12 session(s)"
 
-echo "== here: run inside a Herdr pane, the sessions come to that pane's workspace"
+echo "== default command: run inside a Herdr pane, the sessions come to that pane's workspace"
 : > "$LOG"
 PK="$(field sess_kk00 pane)"; PW="$(node -e 'const e=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))[process.argv[2]];const s=JSON.parse(require("fs").readFileSync(process.env.FAKE_STATE,"utf8"));console.log(s.paneList.find((p)=>p.pane_id===e.pane).workspace_id)' "$HERDR_ZCODE_DESKTOP_HOME/sessions.json" sess_ee55)"
-H="$(cd "$T/late" && HERDR_PANE_ID="$PE" node "$SCRIPT" here 2>&1 | plain /dev/stdin | sed -E 's/ +/ /g')"
+H="$(cd "$T/late" && HERDR_PANE_ID="$PE" node "$SCRIPT" 2>&1 | plain /dev/stdin | sed -E 's/ +/ /g')"
 check "the tab moves from the folder's workspace to the one the command runs in" "$(echo "$H" | tr '\n' '|')|$(grep -E '^(pane close|tab create) ' "$LOG" | sed -E 's/ --no-focus//' | tr '\n' '|')" "Late arrival $(field sess_kk00 pane) ready||herdr-zcode-desktop: 1 of 1 session(s) of $RT/late in workspace \"ZCode Desktop\", those of the last 7 day(s); --all for all 1; type in a tab to talk||pane close $PK|tab create --workspace $PW --cwd $T/late --label Late arrival|"
 
 echo "== serve: a terminal that talks (keys through a pseudo-terminal)"
@@ -366,10 +372,11 @@ summ() { node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],
 node "$SCRIPT" install > "$T/install.out"
 check "exit 0" "$?" "0"
 check "one registration per event, the foreign hook kept, hooks enabled, other keys intact" "$(summ)" "PermissionRequest=1/1 PostToolUse=1/1 PostToolUseFailure=1/1 PreToolUse=1/1 SessionStart=1/1 Stop=1/2 UserPromptSubmit=1/1 enabled=true plugins={\"x\":1} timeout=3000"
+check "registrations use the explicit hook subcommand" "$(node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const h=Object.values(s.hooks.events).flatMap(g=>g.flatMap(x=>x.hooks)).filter(x=>x.args.includes(process.argv[2]));console.log(h.length+" "+h.every(x=>x.args.at(-1)==="hook"))' "$S" "$SCRIPT")" "7 true"
 first="$(summ)"; node "$SCRIPT" install > /dev/null
 check "installing again changes nothing" "$(summ)" "$first"
 check "names a node outside a versioned install directory" "$(sed -n 3p "$T/install.out")" "herdr-zcode-desktop: node $(node -e 'const r=require("fs").realpathSync(process.execPath);for(const d of (process.env.PATH||"").split(":").concat(["/opt/homebrew/bin","/usr/local/bin",process.env.HOME+"/.local/bin"])){try{if(require("fs").realpathSync(d+"/node")===r){console.log(d+"/node");process.exit()}}catch{}}console.log(r)')"
-check "a link on PATH, named after the tool" "$(sed -n 4p "$T/install.out") | $(readlink "$BIN/herdr-zcode-desktop")" "herdr-zcode-desktop: command $BIN/herdr-zcode-desktop (here, open, new, list, doctor) | $SCRIPT"
+check "a link on PATH, named after the tool" "$(sed -n 4p "$T/install.out") | $(readlink "$BIN/herdr-zcode-desktop")" "herdr-zcode-desktop: command $BIN/herdr-zcode-desktop (run in a project folder; open, new, list, doctor) | $SCRIPT"
 check "the link runs the tool" "$("$BIN/herdr-zcode-desktop" list --limit 1 > /dev/null 2>&1 && echo runs)" "runs"
 node "$SCRIPT" doctor > "$T/doctor.out" 2>&1 || true
 check "doctor: node, herdr, database, hooks, command" "$(plain "$T/doctor.out" | grep -c -E '^  ok    (node|herdr|session database|hooks|command) ')" "5"

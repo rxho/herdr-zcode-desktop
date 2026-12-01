@@ -6,7 +6,7 @@ still runs in the Desktop app.
 
 ```bash
 cd ~/code/my-app
-herdr-zcode-desktop here
+herdr-zcode-desktop
 ```
 
 ```text
@@ -47,13 +47,14 @@ characters are enough).
 
 | | |
 |---|---|
-| `here` | this folder's sessions as tabs (last 7 days, or `--all` / `--days N`) |
+| *(no subcommand)* | this folder's sessions as tabs (last 7 days, or `--all` / `--days N`) |
 | `open <id>` | one session, that tab in front |
-| `new "first message"` | start a session in ZCode Desktop here, and open it |
+| `new "first message"` | start a session in ZCode Desktop in this folder, and open it |
 | `list [folder]` | sessions, newest first |
 | `show <id>` / `hide <id>` | add a tab without switching to it, or take it away |
 | `doctor` | check the install |
 | `update` | `git fetch` and fast-forward this checkout |
+| `--help` / `--version` | command help / package version |
 
 ## Keys
 
@@ -125,7 +126,7 @@ Herdr 0.9.5.
 
 ## Limits
 
-- `here` opens at most 12 interactive tabs in one run
+- The folder command opens at most 12 interactive tabs in one run
   (`HERDR_ZCODE_DESKTOP_MAX_TALKING`); `open <id>` still works for the rest.
 - Text only: no images, tool output, or reasoning.
 - A session whose folder is gone lands in a workspace named "ZCode Desktop".

@@ -2,8 +2,9 @@
 /**
  * herdr-zcode-desktop — ZCode Desktop sessions in Herdr, by folder.
  *
- * A session appears only when you ask: `here`, `open`, `show`, or `new`.
- * The hook never creates a tab; it only updates one you already showed.
+ * A session appears only when you ask: the default folder command, `open`,
+ * `show`, or `new`. The hook never creates a tab; it only updates one you
+ * already showed.
  */
 
 import { spawn, spawnSync } from "node:child_process";
@@ -223,7 +224,7 @@ function editSettings(change) {
 }
 
 // ── a short command ────────────────────────────────────────────────────────
-// `herdr-zcode-desktop here` rather than a path to this file: a link in a directory
+// `herdr-zcode-desktop` rather than a path to this file: a link in a directory
 // on PATH. The file starts with a node shebang, so the link runs as it is.
 
 const binDirs = () => env("BIN_DIR") ? [env("BIN_DIR")] : [
@@ -264,7 +265,7 @@ function forgetCommand() {
 
 function install() {
   migrateState();
-  const entry = { type: "process", command: stableNode(), args: [SELF], timeoutMs: 3000 };
+  const entry = { type: "process", command: stableNode(), args: [SELF, "hook"], timeoutMs: 3000 };
   let added = 0;
   editSettings((settings) => {
     const hooks = (settings.hooks ??= {});
@@ -294,7 +295,7 @@ function install() {
   chmodSync(SELF, 0o755); // the shebang wants it executable
   console.log(`herdr-zcode-desktop: node ${stableNode()}`);
   const link = commandLink();
-  if (link) console.log(`herdr-zcode-desktop: command ${link} (here, open, new, list, doctor)`);
+  if (link) console.log(`herdr-zcode-desktop: command ${link} (run in a project folder; open, new, list, doctor)`);
   else console.log("herdr-zcode-desktop: no directory on PATH would take the command; run this file with node");
   const mine = real(SELF);
   for (const dir of binDirs()) {
@@ -333,19 +334,19 @@ async function readHookInput() {
     size += Buffer.byteLength(chunk);
     if (size > MAX_INPUT_BYTES) {
       process.stdin.destroy();
-      return undefined;
+      return { input: undefined, size };
     }
     chunks.push(chunk);
   }
   try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return { input: JSON.parse(Buffer.concat(chunks).toString("utf8")), size };
   } catch {
-    return undefined;
+    return { input: undefined, size };
   }
 }
 
-async function hook() {
-  const input = await readHookInput();
+async function hook(provided, loaded = false) {
+  const input = loaded ? provided : (await readHookInput()).input;
   const why =
     process.env.HERDR_ENV === "1" ? "inside a Herdr pane"
     : !input || typeof input !== "object" ? "no usable input"
@@ -359,8 +360,8 @@ async function hook() {
   // A zcode running inside a Herdr pane is reported by zcode's own herdr
   // plugin; a subagent session belongs to its parent, not to a pane of its own.
   if (why) {
-    // Remember one that sits in a Herdr pane already, so `here` does not put
-    // a second copy of it next to the real one.
+    // Remember one that sits in a Herdr pane already, so the folder command
+    // does not put a second copy of it next to the real one.
     if (why === "inside a Herdr pane" && SESSION_ID.test(input?.session_id || "")) {
       editMap((map, locked) => {
         if (!locked) return;
@@ -1428,7 +1429,7 @@ async function serve(id, once) {
   }
 }
 
-// ── list / show / hide / here ───────────────────────────────────────────────
+// ── list / show / hide / current folder ─────────────────────────────────────
 // Pick sessions by hand. Ids may be abbreviated: `b9adf698` finds
 // `sess_b9adf698-…` as long as that is unique.
 
@@ -1481,7 +1482,7 @@ function list(args) {
     );
   }
   const scope = folder ? ` in ${real(folder)}` : "";
-  process.stdout.write(`\n${Math.min(rows.length, limit)} of ${rows.length} session(s)${scope}, newest first. ${DIM}show <id> projects one, hide <id> takes it away, here projects this folder, list --limit N shows more.${RESET}\n`);
+  process.stdout.write(`\n${Math.min(rows.length, limit)} of ${rows.length} session(s)${scope}, newest first. ${DIM}show <id> projects one, hide <id> takes it away, running the command in a folder projects that folder, list --limit N shows more.${RESET}\n`);
 }
 
 function layoutOrThrow() {
@@ -1544,7 +1545,7 @@ function workspaceAround() {
   return { view, workspace: view.workspaces.find((w) => w.workspace_id === view.paneById.get(pane).workspace_id) };
 }
 
-// Bring a tab to the front: the point of `here`, `show` and `open` is to see something.
+// Bring a tab to the front: the folder command, `show` and `open` show something.
 function showTab(pane) {
   const tab = layout()?.paneById.get(pane)?.tab_id;
   if (tab) herdr(["tab", "focus", tab]);
@@ -1571,7 +1572,7 @@ function attach(session, view, { live, target, talking = true, again = true }) {
 // Each is a process of its own; beyond this they are read-only.
 const MAX_TALKING = Number(env("MAX_TALKING")) || 12;
 
-function here(args) {
+function folder(args) {
   const everything = args.includes("--all");
   const at = args.indexOf("--days");
   const days = at === -1 ? RECENT_DAYS : Number(args[at + 1]) || RECENT_DAYS;
@@ -1726,27 +1727,72 @@ function update() {
   console.log(`${COMMAND}: tabs already open keep the previous code until they are started again`);
 }
 
+function help() {
+  console.log(`Usage:
+  ${COMMAND} [--all | --days N] [--focus | --no-focus]
+  ${COMMAND} open <id>
+  ${COMMAND} show <id>
+  ${COMMAND} hide <id>
+  ${COMMAND} new "first message"
+  ${COMMAND} list [folder] [--limit N]
+  ${COMMAND} doctor
+  ${COMMAND} update
+  ${COMMAND} install | uninstall
+
+With no subcommand, show the current folder's sessions as interactive Herdr tabs.
+The default range is 7 days; --all includes every session and --days sets the range.
+
+Options:
+  -h, --help       show this help
+  -V, --version    show the package version`);
+}
+
+function version() {
+  console.log(readJson(join(dirname(SELF), "package.json"))?.version || "unknown");
+}
+
+// Registrations made before the explicit `hook` subcommand called this file
+// with no arguments and a JSON payload on stdin. Recognize that payload without
+// mistaking a normal, empty non-TTY stdin for a hook.
+async function defaultCommand(args) {
+  if (args.length === 0 && !process.stdin.isTTY) {
+    const { input, size } = await readHookInput();
+    if (size > 0 || input !== undefined) {
+      await hook(input, true);
+      return true;
+    }
+  }
+  folder(args);
+  return false;
+}
+
 // ── entry ───────────────────────────────────────────────────────────────────
 
 const [mode, ...rest] = process.argv.slice(2);
 const at = rest.indexOf("--session");
+const folderOptions = new Set(["--all", "--days", "--focus", "--no-focus"]);
+let background = ["hook", "report", "serve"].includes(mode);
 try {
   if (mode === "install") install();
   else if (mode === "uninstall") uninstall();
   else if (mode === "list") list(rest);
   else if (mode === "show" || mode === "open") show(rest[0], mode === "open" ? true : process.stdout.isTTY);
   else if (mode === "hide") hide(rest[0]);
-  else if (mode === "here") here(rest);
   else if (mode === "new") await new_(rest);
   else if (mode === "doctor") doctor();
   else if (mode === "update") update();
   else if (mode === "report") report();
   else if (mode === "serve") await serve(at === -1 ? "" : rest[at + 1], rest.includes("--once"));
-  else await hook();
+  else if (mode === "hook") await hook();
+  else if (mode === "--help" || mode === "-h") help();
+  else if (mode === "--version" || mode === "-V") version();
+  else if (mode === undefined || folderOptions.has(mode)) {
+    background = await defaultCommand(mode === undefined ? rest : [mode, ...rest]);
+  } else throw new Error(`unknown command "${mode}"; run ${COMMAND} --help`);
 } catch (error) {
   // A projection is advisory; it must never interrupt the agent. A command
   // the user typed, though, must say why it did nothing.
-  if (["install", "uninstall", "list", "show", "hide", "here", "open", "new", "doctor", "update"].includes(mode)) {
+  if (!background) {
     console.error(`herdr-zcode-desktop: ${error.message}`);
     process.exitCode = 1;
   } else {
