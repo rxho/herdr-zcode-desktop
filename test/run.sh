@@ -38,8 +38,11 @@ RP="$(cd "$T/proj" && pwd -P)"; RT="$(cd "$T" && pwd -P)"
 
 echo "== command line"
 check "help starts with the current-folder command" "$(node "$SCRIPT" --help | sed -n 2p)" "  herdr-zcode-desktop [--all | --days N] [--focus | --no-focus]"
-check "version comes from the package" "$(node "$SCRIPT" --version)" "$(node -p 'require(process.argv[1]).version' "$REPO/package.json")"
+check "help lists resume with ZCode's spelling" "$(node "$SCRIPT" --help | sed -n 3p)" "  herdr-zcode-desktop --resume <id>"
+check "short version matches ZCode's -v" "$(node "$SCRIPT" -v)" "$(node -p 'require(process.argv[1]).version' "$REPO/package.json")"
 check "here is not retained as an alias" "$(node "$SCRIPT" here 2>&1; echo "rc=$?")" "herdr-zcode-desktop: unknown command \"here\"; run herdr-zcode-desktop --help
+rc=1"
+check "open is not retained as an alias" "$(node "$SCRIPT" open aa11 2>&1; echo "rc=$?")" "herdr-zcode-desktop: unknown command \"open\"; run herdr-zcode-desktop --help
 rc=1"
 
 echo "== hook: a session that starts is not shown"
@@ -211,7 +214,7 @@ for i in $(seq 1 40); do [ -f "$T/serve.rc" ] && break; sleep 0.1; done
 check "the viewer leaves at once although zcode still runs; tab closed, session forgotten" "$(cat "$T/serve.rc" 2>/dev/null) | $(count 'release-agent w2:p9') | $(count 'pane close w2:p9') | $(mapget sess_dd44)" "0 | 1 | 1 | -"
 kill $RUNTIME; wait $RUNTIME 2>/dev/null
 
-echo "== show / open: one session, to talk to"
+echo "== show / --resume: one session, to talk to"
 : > "$LOG"
 node "$SCRIPT" show bb22 > "$T/show.out" 2>&1
 P4="$(field sess_bb22 pane)"
@@ -220,6 +223,7 @@ check "a finished session gets a terminal of its own too" "$(grep -F 'pane run' 
 check "the same session again, at once: already open, no second terminal" "$(node "$SCRIPT" show bb22 2>&1 | sed -E 's/: type.*//') | $(count 'pane run')" "herdr-zcode-desktop: sess_bb22 in pane $P4, already open | 1"
 node "$REPO/test/fixture.mjs" "$T/db.sqlite" touch sess_bb22; : > "$LOG"
 check "...and after it changed: the same terminal, which follows it" "$(node "$SCRIPT" show bb22 2>&1 | sed -E 's/: type.*//') | $(count 'pane run')" "herdr-zcode-desktop: sess_bb22 in pane $P4, already open | 0"
+check "show projects without taking focus" "$(count 'tab focus')" "0"
 check "show: a session ZCode has open is followed" "$(node "$SCRIPT" show ee55 2>&1 | sed -E 's/: type.*//') | $(grep -F 'pane run' "$LOG" | grep -c -v -- '--once')" "herdr-zcode-desktop: sess_ee55 in pane $(field sess_ee55 pane), following it | 1"
 : > "$LOG"; ( HERDR_PANE_ID="$P4" node "$SCRIPT" serve --session sess_bb22 --once > "$OUT" 2>&1; echo $? > "$T/once.rc" )
 check "a read-only tab: prints once, leaves at once, exit 0, claiming no agent" "$(cat "$T/once.rc" 2>/dev/null) | $(count 'report-agent')" "0 | 0"
@@ -233,6 +237,9 @@ check "show: nothing matches" "$(node "$SCRIPT" show zzzzzz 2>&1; echo "rc=$?")"
 rc=1"
 check "show: too short to be an id" "$(node "$SCRIPT" show ab 2>&1; echo "rc=$?")" "herdr-zcode-desktop: a session id or its first characters, e.g. b9adf698
 rc=1"
+: > "$LOG"
+node "$SCRIPT" --resume bb22 > /dev/null
+check "--resume brings the session's tab to the front" "$(count 'tab focus')" "1"
 
 echo "== default command: everything of this folder, every tab ready to talk"
 : > "$LOG"
@@ -349,7 +356,7 @@ node -e 'const fs=require("fs");const f=process.argv[1];const m=JSON.parse(fs.re
 ( for i in $(seq 1 120); do grep -q -F "report-agent w2:p9" "$LOG" 2>/dev/null && break; sleep 0.1; done; sleep 12 ) \
   | perl -e 'alarm 25; exec @ARGV' script -q /dev/null env HERDR_PANE_ID=w2:p9 ZCODE_SESSION_DB_PATH="$T/missing.sqlite" HERDR_ZCODE_DESKTOP_BRIDGE="$REPO/test/fake-bridge.mjs" HERDR_ZCODE_DESKTOP_IDLE_MS=1500 node "$SCRIPT" serve --session sess_cc33 > "$T/pty.out" 2>&1
 echo $? > "$T/pty.rc"
-check "asked for (HERDR_ZCODE_DESKTOP_IDLE_MS): a tab of a finished session that nobody types in gives its process up, and says how to come back" "$(cat "$T/pty.rc" 2>/dev/null) | $(plain "$T/pty.out" | grep -c 'idle for 0 minutes; .herdr-zcode-desktop open cc33. to talk again') | $(count 'release-agent w2:p9') $(count 'pane close w2:p9') | $(mapget sess_cc33)" "0 | 1 | 1 0 | {\"pane\":\"w2:p9\",\"dismissed\":false,\"runtimePid\":false}"
+check "asked for (HERDR_ZCODE_DESKTOP_IDLE_MS): a tab of a finished session that nobody types in gives its process up, and says how to come back" "$(cat "$T/pty.rc" 2>/dev/null) | $(plain "$T/pty.out" | grep -c 'idle for 0 minutes; .herdr-zcode-desktop --resume cc33. to talk again') | $(count 'release-agent w2:p9') $(count 'pane close w2:p9') | $(mapget sess_cc33)" "0 | 1 | 1 0 | {\"pane\":\"w2:p9\",\"dismissed\":false,\"runtimePid\":false}"
 
 # by default a tab never goes back to a shell on its own: four seconds of
 # nobody typing (longer than the idle time above) and it is still there
@@ -376,7 +383,7 @@ check "registrations use the explicit hook subcommand" "$(node -e 'const s=JSON.
 first="$(summ)"; node "$SCRIPT" install > /dev/null
 check "installing again changes nothing" "$(summ)" "$first"
 check "names a node outside a versioned install directory" "$(sed -n 3p "$T/install.out")" "herdr-zcode-desktop: node $(node -e 'const r=require("fs").realpathSync(process.execPath);for(const d of (process.env.PATH||"").split(":").concat(["/opt/homebrew/bin","/usr/local/bin",process.env.HOME+"/.local/bin"])){try{if(require("fs").realpathSync(d+"/node")===r){console.log(d+"/node");process.exit()}}catch{}}console.log(r)')"
-check "a link on PATH, named after the tool" "$(sed -n 4p "$T/install.out") | $(readlink "$BIN/herdr-zcode-desktop")" "herdr-zcode-desktop: command $BIN/herdr-zcode-desktop (run in a project folder; open, new, list, doctor) | $SCRIPT"
+check "a link on PATH, named after the tool" "$(sed -n 4p "$T/install.out") | $(readlink "$BIN/herdr-zcode-desktop")" "herdr-zcode-desktop: command $BIN/herdr-zcode-desktop (run in a project folder; --resume, new, list, doctor) | $SCRIPT"
 check "the link runs the tool" "$("$BIN/herdr-zcode-desktop" list --limit 1 > /dev/null 2>&1 && echo runs)" "runs"
 node "$SCRIPT" doctor > "$T/doctor.out" 2>&1 || true
 check "doctor: node, herdr, database, hooks, command" "$(plain "$T/doctor.out" | grep -c -E '^  ok    (node|herdr|session database|hooks|command) ')" "5"

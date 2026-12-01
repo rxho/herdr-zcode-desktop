@@ -2,7 +2,7 @@
 /**
  * herdr-zcode-desktop — ZCode Desktop sessions in Herdr, by folder.
  *
- * A session appears only when you ask: the default folder command, `open`,
+ * A session appears only when you ask: the default folder command, `--resume`,
  * `show`, or `new`. The hook never creates a tab; it only updates one you
  * already showed.
  */
@@ -295,7 +295,7 @@ function install() {
   chmodSync(SELF, 0o755); // the shebang wants it executable
   console.log(`herdr-zcode-desktop: node ${stableNode()}`);
   const link = commandLink();
-  if (link) console.log(`herdr-zcode-desktop: command ${link} (run in a project folder; open, new, list, doctor)`);
+  if (link) console.log(`herdr-zcode-desktop: command ${link} (run in a project folder; --resume, new, list, doctor)`);
   else console.log("herdr-zcode-desktop: no directory on PATH would take the command; run this file with node");
   const mine = real(SELF);
   for (const dir of binDirs()) {
@@ -1410,7 +1410,7 @@ async function serve(id, once) {
     }
     // Alive means someone in it, or something new in it. With the idle exit
     // asked for, a tab of a finished session that sees neither for a while
-    // gives its process up; the conversation stays, `open` brings it back.
+    // gives its process up; the conversation stays, `--resume` brings it back.
     if (IDLE_EXIT_MS > 0 && !leaving && entry.runtimePid === undefined && IDLE_STATES.has(view.state) && Date.now() - busyAt > IDLE_EXIT_MS) {
       presence.seen.delete(id);
       if (!presence(db, id)?.pid) {
@@ -1424,8 +1424,8 @@ async function serve(id, once) {
   client?.end();
   clear();
   if (leaving && !gone(sessionMeta(db, id))) {
-    const open = `\`herdr-zcode-desktop open ${abbreviate(id)}\``;
-    process.stdout.write(`${transcript?.open ? "\n" : ""}${DIM}${idleNote ? `${idleNote}; ${open} to talk again` : `left the session as it stands; ${open} to talk to it again`}${RESET}\n`);
+    const resume = `\`herdr-zcode-desktop --resume ${abbreviate(id)}\``;
+    process.stdout.write(`${transcript?.open ? "\n" : ""}${DIM}${idleNote ? `${idleNote}; ${resume} to talk again` : `left the session as it stands; ${resume} to talk to it again`}${RESET}\n`);
   }
 }
 
@@ -1492,7 +1492,7 @@ function layoutOrThrow() {
 }
 
 // One session, to talk to: a tab of its own with a terminal that can send.
-function show(query, focus = process.stdout.isTTY) {
+function show(query, focus = false) {
   const db = openSessionDb();
   const found = findSession(db, query);
   if (found.error) throw new Error(found.error);
@@ -1545,7 +1545,7 @@ function workspaceAround() {
   return { view, workspace: view.workspaces.find((w) => w.workspace_id === view.paneById.get(pane).workspace_id) };
 }
 
-// Bring a tab to the front: the folder command, `show` and `open` show something.
+// The folder command and `--resume` bring a tab to the front; `show` does not.
 function showTab(pane) {
   const tab = layout()?.paneById.get(pane)?.tab_id;
   if (tab) herdr(["tab", "focus", tab]);
@@ -1730,7 +1730,7 @@ function update() {
 function help() {
   console.log(`Usage:
   ${COMMAND} [--all | --days N] [--focus | --no-focus]
-  ${COMMAND} open <id>
+  ${COMMAND} --resume <id>
   ${COMMAND} show <id>
   ${COMMAND} hide <id>
   ${COMMAND} new "first message"
@@ -1743,8 +1743,9 @@ With no subcommand, show the current folder's sessions as interactive Herdr tabs
 The default range is 7 days; --all includes every session and --days sets the range.
 
 Options:
-  -h, --help       show this help
-  -V, --version    show the package version`);
+  --resume <id>  resume one session and bring its tab to the front
+  -h, --help     show this help
+  -v, --version  show the package version`);
 }
 
 function version() {
@@ -1776,7 +1777,8 @@ try {
   if (mode === "install") install();
   else if (mode === "uninstall") uninstall();
   else if (mode === "list") list(rest);
-  else if (mode === "show" || mode === "open") show(rest[0], mode === "open" ? true : process.stdout.isTTY);
+  else if (mode === "--resume") show(rest[0], true);
+  else if (mode === "show") show(rest[0]);
   else if (mode === "hide") hide(rest[0]);
   else if (mode === "new") await new_(rest);
   else if (mode === "doctor") doctor();
@@ -1785,7 +1787,7 @@ try {
   else if (mode === "serve") await serve(at === -1 ? "" : rest[at + 1], rest.includes("--once"));
   else if (mode === "hook") await hook();
   else if (mode === "--help" || mode === "-h") help();
-  else if (mode === "--version" || mode === "-V") version();
+  else if (mode === "--version" || mode === "-v") version();
   else if (mode === undefined || folderOptions.has(mode)) {
     background = await defaultCommand(mode === undefined ? rest : [mode, ...rest]);
   } else throw new Error(`unknown command "${mode}"; run ${COMMAND} --help`);

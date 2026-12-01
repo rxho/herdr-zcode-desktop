@@ -48,7 +48,7 @@ characters are enough).
 | | |
 |---|---|
 | *(no subcommand)* | this folder's sessions as tabs (last 7 days, or `--all` / `--days N`) |
-| `open <id>` | one session, that tab in front |
+| `--resume <id>` | resume one session, with its tab in front |
 | `new "first message"` | start a session in ZCode Desktop in this folder, and open it |
 | `list [folder]` | sessions, newest first |
 | `show <id>` / `hide <id>` | add a tab without switching to it, or take it away |
@@ -127,7 +127,7 @@ Herdr 0.9.5.
 ## Limits
 
 - The folder command opens at most 12 interactive tabs in one run
-  (`HERDR_ZCODE_DESKTOP_MAX_TALKING`); `open <id>` still works for the rest.
+  (`HERDR_ZCODE_DESKTOP_MAX_TALKING`); `--resume <id>` still works for the rest.
 - Text only: no images, tool output, or reasoning.
 - A session whose folder is gone lands in a workspace named "ZCode Desktop".
 - Move this checkout and run `install` again.
