@@ -226,8 +226,7 @@ function editSettings(change) {
 // `herdr-zcode-desktop here` rather than a path to this file: a link in a directory
 // on PATH. The file starts with a node shebang, so the link runs as it is.
 
-const binDirs = () => [
-  ...(env("BIN_DIR") ? [env("BIN_DIR")] : []),
+const binDirs = () => env("BIN_DIR") ? [env("BIN_DIR")] : [
   "/opt/homebrew/bin", "/usr/local/bin", join(homedir(), ".local", "bin"),
   ...(process.env.PATH || "").split(delimiter),
 ];
@@ -377,6 +376,7 @@ async function hook() {
     session: input.session_id,
     cwd: typeof input.cwd === "string" && input.cwd.startsWith("/") ? input.cwd : process.cwd(),
     tool: typeof input.tool_name === "string" ? input.tool_name.slice(0, 120) : "",
+    requestId: typeof input.requestId === "string" ? input.requestId : "",
     // The zcode process that raised this event; the shadow pane lives only as
     // long as it does.
     runtimePid: process.ppid,
@@ -661,7 +661,7 @@ function report() {
   const why = meta?.task_type === "subagent_child" ? "a subagent's session"
     : meta && (meta.time_archived || meta.time_deleted) ? "archived or deleted" : "";
   if (why) { debug(`report skipped: ${why} (${event.session})`); return; }
-  writeJson(sessionFile(event.session), { state, message, event: event.name, updatedAt: Date.now() });
+  writeJson(sessionFile(event.session), { state, message, event: event.name, requestId: event.requestId, updatedAt: Date.now() });
   // A session is shown only when the user asked. The hook never creates a tab.
   const entry = readJson(mapFile())?.[event.session];
   if (!entry?.pane || entry.dismissed || entry.inHerdr) return;
@@ -941,7 +941,12 @@ function terminal(bridge) {
     const color = COLORS[view.state] || DIM;
     let note = "";
     if (view.state === "working" && view.message) note = ` ${DIM}${clean(view.message)}${RESET}`;
-    if (view.state === "blocked") note = ` ${RED}${clean(view.message) || "waiting for a decision"} — answer in ZCode Desktop${RESET}`;
+    if (view.state === "blocked") {
+      const options = view.permission?.options ?? [];
+      if (view.permission?.answering) note = ` ${DIM}submitting the answer…${RESET}`;
+      else if (options.length) note = ` ${RED}${clean(view.permission?.reason || view.message)}${RESET} ${DIM}${options.map((option, i) => `[${i + 1}] ${oneLine(option.name || option.label || option.optionId, 22)}`).join(" ")}${RESET}`;
+      else note = ` ${RED}${clean(view.message) || "waiting for a decision"}${RESET} ${DIM}${view.permission?.error ? "answer in ZCode Desktop" : "reading approval options…"}${RESET}`;
+    }
     return `${color}● ${view.state}${RESET}${note} ${CYAN}${BOLD}›${RESET} `;
   };
 
@@ -985,6 +990,10 @@ function terminal(bridge) {
     cursor += add.length;
   };
   const key = (char) => {
+    if (view.state === "blocked" && !view.permission?.answering && chars.length === 0 && /^[1-9]$/.test(char)) {
+      const option = view.permission?.options?.[Number(char) - 1];
+      if (option) { bridge.answer(option); return; }
+    }
     if (char === "\r" || char === "\n") return send();
     switch (char) {
       case "\x7f": case "\b": if (cursor > 0) chars.splice(--cursor, 1); return;
@@ -1189,12 +1198,43 @@ async function serve(id, once) {
         const reply = await desktop("stop", id, sessionMeta(db, id)?.directory ?? entry.cwd);
         if (!reply.ok) say(`\n${RED}could not stop: ${clean(reply.error)}${RESET}\n`);
       },
+      answer: async (option) => {
+        const requestId = view.permission?.requestId;
+        if (!requestId || view.permission?.answering) return;
+        view.permission.answering = true;
+        client?.refresh();
+        const reply = await desktop("answer", id, sessionMeta(db, id)?.directory ?? entry.cwd, { requestId, optionId: option.optionId });
+        if (!reply.ok) {
+          view.permission.answering = false;
+          say(`\n${RED}could not answer: ${clean(reply.error)}${RESET}\n`);
+        } else {
+          say(`\n${DIM}✓ ${clean(option.name || option.label || option.optionId)}${RESET}\n`);
+        }
+        client?.refresh();
+      },
       leave: () => { leaving = true; },
     });
     client.start();
   }
 
   const shown = { key: "", at: 0 };
+  let permissionKey = "";
+  let permissionLoading = false;
+  let permissionCheckedAt = 0;
+  const loadPermission = async () => {
+    if (permissionLoading) return;
+    permissionLoading = true;
+    permissionCheckedAt = Date.now();
+    const forKey = permissionKey;
+    const reply = await desktop("permission", id, sessionMeta(db, id)?.directory ?? entry.cwd);
+    permissionLoading = false;
+    if (view.state !== "blocked" || permissionKey !== forKey || view.permission?.answering) return;
+    const wanted = view.permission?.requestId;
+    const request = reply.ok && (reply.requests?.find((item) => item.requestId === wanted) || reply.requests?.[0]);
+    if (request) view.permission = { requestId: request.requestId, reason: request.reason, options: request.options ?? [] };
+    else view.permission = { ...view.permission, error: reply.ok ? "the approval request is no longer pending" : reply.error };
+    client?.refresh();
+  };
   for (;;) {
     const meta = sessionMeta(db, id);
     const runtimeGone = entry.runtimePid !== undefined && !alive(entry.runtimePid);
@@ -1223,6 +1263,17 @@ async function serve(id, once) {
     view.title = meta?.title ?? hooked.title ?? "";
     view.state = hooked.state === "blocked" ? "blocked" : turn?.state ?? hooked.state ?? "unknown";
     view.message = view.state === "working" || view.state === "blocked" ? hooked.message ?? "" : "";
+    if (view.state === "blocked") {
+      const requestId = hooked.requestId || "";
+      if (permissionKey !== requestId) {
+        permissionKey = requestId;
+        view.permission = { requestId, options: [] };
+      }
+      if (!view.permission?.options?.length && !view.permission?.answering && !permissionLoading && Date.now() - permissionCheckedAt > 5000) loadPermission();
+    } else {
+      permissionKey = "";
+      view.permission = undefined;
+    }
 
     const key = `${view.state}|${view.message}|${hooked.updatedAt}|${view.title}`;
     if (key !== shown.key) {

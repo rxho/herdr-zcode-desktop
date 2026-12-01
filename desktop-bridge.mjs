@@ -19,6 +19,7 @@
 // a sturdier channel (a plugin extension, say) would replace this file alone.
 //
 //   node desktop-bridge.mjs doctor <session> <workspace>
+//   node desktop-bridge.mjs permission <session> <workspace>   pending approval request and its options
 //   node desktop-bridge.mjs send   <session> <workspace>   {"text": "..."} on stdin
 //   node desktop-bridge.mjs stop   <session> <workspace>
 //   node desktop-bridge.mjs answer <session> <workspace>   {"requestId": "...", "optionId": "..."} on stdin
@@ -122,6 +123,23 @@ async function inRenderer(input) {
   }
   const task = await findTask();
   if (!task) throw new Error(`ZCode Desktop does not list ${input.session} under ${input.workspace}`);
+  if (input.op === "permission") {
+    const snapshot = await tasks.getTaskSnapshot({ taskId: task.taskId, ...scope, clientMode: "desktop-continuous", messageLimit: 1 });
+    const pending = Array.isArray(snapshot?.runtime?.pendingPermissions) ? snapshot.runtime.pendingPermissions
+      : Array.isArray(snapshot?.pendingPermissions) ? snapshot.pendingPermissions : [];
+    const requests = pending.map((request) => {
+      const raw = request.raw ?? request;
+      return {
+        requestId: request.requestId ?? raw.requestId,
+        toolCallId: raw.toolCallId,
+        toolName: raw.toolName ?? request.kind,
+        reason: request.description ?? raw.reason,
+        input: raw.input,
+        options: request.options ?? raw.options ?? [],
+      };
+    });
+    return { ...result, requests };
+  }
   if (input.op === "send") {
     // A finished task keeps its session released until something resumes it.
     await tasks.resumeTask({ taskId: task.taskId, ...scope });
@@ -260,8 +278,8 @@ async function run(input, payload) {
 const [op, session, workspace, ...more] = process.argv.slice(2);
 try {
   const id = op === "new" ? "sess_new" : session;
-  if (!["doctor", "send", "stop", "answer", "new"].includes(op) || !/^sess_[A-Za-z0-9_-]{1,128}$/.test(id) || !workspace?.startsWith("/")) {
-    throw new Error("usage: desktop-bridge.mjs <doctor|new|send|stop|answer> <sess_id|-> <workspace path>");
+  if (!["doctor", "permission", "send", "stop", "answer", "new"].includes(op) || !/^sess_[A-Za-z0-9_-]{1,128}$/.test(id) || !workspace?.startsWith("/")) {
+    throw new Error("usage: desktop-bridge.mjs <doctor|permission|new|send|stop|answer> <sess_id|-> <workspace path>");
   }
   const payload = ["send", "answer", "new"].includes(op) ? await readStdin() : {};
   if (["send", "new"].includes(op) && typeof payload.text !== "string") throw new Error(`${op} needs {\"text\": \"...\"} on stdin`);

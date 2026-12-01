@@ -91,7 +91,8 @@ echo "== hook: state changes for a session that is already shown"
 reported() { local want="$1" i; for i in $(seq 1 100); do [ "$(grep -c -F -- "report-agent $P1" "$LOG")" -ge "$want" ] && return 0; sleep 0.1; done; return 1; }
 hook '{"hook_event_name":"UserPromptSubmit","session_id":"sess_aa11","cwd":"'"$T"'/proj"}'; wait_for "report-agent" || echo "  (no report seen)"; reported 1 || true
 hook '{"hook_event_name":"PreToolUse","session_id":"sess_aa11","tool_name":"Bash"}'; reported 2 || true
-hook '{"hook_event_name":"PermissionRequest","session_id":"sess_aa11","tool_name":"Bash"}'; reported 3 || true
+hook '{"hook_event_name":"PermissionRequest","session_id":"sess_aa11","tool_name":"Bash","requestId":"perm_aa11"}'; reported 3 || true
+check "the approval request id is remembered" "$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).requestId)' "$HERDR_ZCODE_DESKTOP_HOME/sessions/sess_aa11.json")" "perm_aa11"
 hook '{"hook_event_name":"PostToolUse","session_id":"sess_aa11","tool_name":"Read"}'; reported 4 || true
 hook '{"hook_event_name":"Stop","session_id":"sess_aa11"}'; reported 5 || true
 P="$(grep -F "report-agent" "$LOG" | grep sess_aa11 | sed -E 's/^.* --seq [0-9]+//; s/ --agent-session-id sess_aa11//; s/ -- node.*$//; s/^ //' | tr '\n' ';')"
@@ -312,6 +313,14 @@ echo '{"state":"idle","message":"","updatedAt":2}' > "$HERDR_ZCODE_DESKTOP_HOME/
 run_keys '\003' &
 for i in $(seq 1 80); do [ -f "$T/pty.rc" ] && break; sleep 0.1; done
 check "Ctrl+C when idle leaves" "$(grep -c -F 'bridge ' "$LOG") | $(plain "$T/pty.out" | grep -c 'left the session')" "0 | 1"
+echo '{"state":"blocked","message":"needs approval to run Bash","requestId":"perm_test","updatedAt":3}' > "$HERDR_ZCODE_DESKTOP_HOME/sessions/sess_cc33.json"
+: > "$LOG"; rm -f "$T/pty.rc"
+( for i in $(seq 1 120); do grep -q -F "report-agent w2:p9" "$LOG" 2>/dev/null && break; sleep 0.1; done
+  for i in $(seq 1 80); do grep -q -F "bridge permission" "$LOG" 2>/dev/null && break; sleep 0.1; done
+  sleep 0.4; printf '1'; sleep 1.2; printf '\004'; sleep 1.5 ) \
+  | perl -e 'alarm 25; exec @ARGV' script -q /dev/null env HERDR_PANE_ID=w2:p9 ZCODE_SESSION_DB_PATH="$T/missing.sqlite" HERDR_ZCODE_DESKTOP_BRIDGE="$REPO/test/fake-bridge.mjs" node "$SCRIPT" serve --session sess_cc33 > "$T/pty.out" 2>&1
+echo $? > "$T/pty.rc"
+check "a permission request lists its options; pressing 1 answers Allow once" "$(grep -F 'bridge answer' "$LOG" | sed -E 's/^.*\{/\{/') | $(plain "$T/pty.out" | grep -c '✓ Allow once') | $(plain "$T/pty.out" | grep -c '\[2\] Always allow in this' | sed -E 's/^[1-9][0-9]*$/shown/') | $(cat "$T/pty.rc" 2>/dev/null)" "{\"requestId\":\"perm_test\",\"optionId\":\"allow_once\"} | 1 | shown | 0"
 kill $RUNTIME 2>/dev/null; wait $RUNTIME 2>/dev/null
 # a finished session (no ZCode process on it) and nobody typing: the input
 # simply ends, and the tab's viewer goes after the idle time

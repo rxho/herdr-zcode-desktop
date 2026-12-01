@@ -74,8 +74,13 @@ Done, it works.
 | **↑ / ↓** | earlier prompts |
 | paste | line breaks are kept |
 
-If ZCode is waiting for permission to run a tool, the tab says so; approve it
-in the Desktop app.
+When ZCode asks for approval, the tab lists the same options as Desktop:
+
+```text
+● blocked High risk tools require explicit approval [1] Allow once [2] Always allow in this … [3] Deny ›
+```
+
+Press the number next to an option. Nothing is approved until you choose.
 
 ## After a ZCode upgrade
 
@@ -94,10 +99,10 @@ keep the previous code until you open them again.
 
 Each session is a Herdr tab in the workspace of its folder (the workspace
 whose first pane was opened there, or whose label is the folder name). The
-conversation is read from `~/.zcode/cli/db/db.sqlite` (read-only). Send, stop
-and new go through `desktop-bridge.mjs`, which reaches the Desktop window's
-own `sendPrompt` / `stopGeneration` — the step most likely to break on an
-upgrade.
+conversation is read from `~/.zcode/cli/db/db.sqlite` (read-only). Send, stop,
+approval answers and new go through `desktop-bridge.mjs`, which reaches the
+Desktop window's own `sendPrompt` / `stopGeneration` / `respondPermission` —
+the step most likely to break on an upgrade.
 
 State lives in `~/.local/state/herdr-zcode-desktop/`.
 
@@ -117,7 +122,7 @@ machine is touched. Verified on macOS with ZCode Desktop 4.0.0 and Herdr 0.9.5.
 - Text only: no images, tool output, or reasoning.
 - A session whose folder is gone lands in a workspace named "ZCode Desktop".
 - Move this checkout and run `install` again.
-- Permission requests cannot be answered from the tab. Not tried in Ovis.
+- Not tried in Ovis.
 
 ## License
 
