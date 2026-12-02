@@ -9,7 +9,10 @@ for await (const chunk of process.stdin) input += chunk;
 let payload = {};
 try { payload = input ? JSON.parse(input) : {}; } catch { /* none */ }
 appendFileSync(process.env.FAKE_LOG, `bridge ${op} ${session} ${workspace} ${JSON.stringify(payload)}\n`);
-if (op === "config") {
+if (op === "status") {
+  // What ZCode Desktop says of the task; FAKE_STATUS sets it.
+  process.stdout.write(`${JSON.stringify({ ok: true, op, status: process.env.FAKE_STATUS || "completed" })}\n`);
+} else if (op === "config") {
   process.stdout.write(`${JSON.stringify({ ok: true, op, options: [
     { id: "model", currentValue: "provider/old", options: [
       { value: "provider/old", name: "Old model", modelProviderName: "Provider A", modelDefaultThoughtLevel: "max" },

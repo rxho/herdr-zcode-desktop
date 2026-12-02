@@ -90,13 +90,22 @@ modes; choose **Full access** (`yolo`) to run tools with fewer confirmations.
 Both lists support ↑↓ and Enter, or a number key. Esc closes the list without
 changing anything.
 
+A turn that failed in ZCode reads `error`: nothing is running, and typing sends
+again. ZCode's record of a failed turn says nothing about why; ZCode Desktop
+has the task as failed.
+
+```text
+● error the last turn failed in ZCode; nothing is running ›
+```
+
 ## After a ZCode upgrade
 
 ```bash
 node desktop-bridge.mjs doctor <sess_id> <folder>
 ```
 
-That call is read-only. If it fails, send / stop / new will too, until the
+That call changes nothing in ZCode. It does make ZCode resume the session, as
+opening the task there does. If it fails, send / stop / new will too, until the
 bridge is updated. Reading conversations does not go through the bridge.
 
 `herdr-zcode-desktop update` fast-forwards this git checkout (`fetch` +
@@ -111,6 +120,11 @@ conversation is read from `~/.zcode/cli/db/db.sqlite` (read-only). Send, stop,
 approval answers and new go through `desktop-bridge.mjs`, which reaches the
 Desktop window's own `sendPrompt` / `stopGeneration` / `respondPermission` /
 `setModel` / `setMode` — the step most likely to break on an upgrade.
+
+A failed turn leaves nothing in that database, so a tab asks ZCode Desktop's
+task list whether the turn failed. That read changes nothing and resumes no
+session; a tab asks once shortly after a turn begins and again when a working
+turn's record has stood still for two minutes.
 
 State lives in `~/.local/state/herdr-zcode-desktop/`.
 

@@ -6,7 +6,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 SCRIPT="$REPO/herdr-zcode-desktop.mjs"
 T="$(mktemp -d /tmp/herdr-zcode-desktop-test.XXXXXX)"
 BIN="$T/bin"; mkdir -p "$BIN"
-export HERDR_ZCODE_DESKTOP_HOME="$T/state" HERDR_ZCODE_DESKTOP_HERDR="$REPO/test/fake-herdr.mjs" ZCODE_SESSION_DB_PATH="$T/db.sqlite"
+export HERDR_ZCODE_DESKTOP_HOME="$T/state" HERDR_ZCODE_DESKTOP_HERDR="$REPO/test/fake-herdr.mjs" HERDR_ZCODE_DESKTOP_BRIDGE="$REPO/test/fake-bridge.mjs" ZCODE_SESSION_DB_PATH="$T/db.sqlite"
 export HERDR_ZCODE_DESKTOP_SETTINGS="$T/setting.json" HERDR_ZCODE_DESKTOP_BIN_DIR="$BIN" FAKE_LOG="$T/herdr.log" FAKE_STATE="$T/herdr.json"
 LOG="$FAKE_LOG"; OUT="$T/serve.out"; : > "$LOG"
 echo '{"n":0,"tabs":{},"panes":{},"workspaces":[],"tabList":[],"paneList":[]}' > "$FAKE_STATE"
@@ -241,6 +241,42 @@ rc=1"
 node "$SCRIPT" --resume bb22 > /dev/null
 check "--resume brings the session's tab to the front" "$(count 'tab focus')" "1"
 
+echo "== serve: a turn that failed in ZCode"
+# What ZCode keeps of it: the prompt, the step's start, nothing else — and no
+# Stop hook. The record reads as a working step for an hour; Desktop knows.
+PG="$(field sess_gg77 pane)"
+node "$REPO/test/fixture.mjs" "$T/db.sqlite" bare sess_gg77 300000
+reports() { grep -F 'report-agent' "$LOG" | sed -E 's/^.* --seq [0-9]+//; s/ --agent-session-id [^ ]+//; s/ -- node.*$//; s/^ //' | tr '\n' ';'; }
+wait_reports() { local want="$1" i; for i in $(seq 1 120); do [ "$(count 'report-agent')" -ge "$want" ] && return 0; sleep 0.1; done; return 1; }
+sleep 30 & RUNTIME=$!
+runtime sess_gg77 "$RUNTIME"; : > "$OUT"; : > "$LOG"; rm -f "$T/serve.rc"
+FAKE_STATUS=error HERDR_ZCODE_DESKTOP_EARLY_MS=600 HERDR_ZCODE_DESKTOP_STALL_MS=1500 viewer "$PG" sess_gg77
+wait_reports 2 || true
+check "a turn Desktop says failed: error in the tab; idle, with what happened, to Herdr" "$(reports)" "--state working;--state idle --message the last turn failed in ZCode; nothing is running;"
+check "...asked once, through the task list alone" "$(grep -F 'bridge ' "$LOG" | cut -d' ' -f2-3 | tr '\n' ' ')" "status sess_gg77 "
+check "...a line in the conversation says so" "$(plain "$OUT" | grep -c -E '^✗ the last turn failed in ZCode; nothing is running$')" "1"
+node "$REPO/test/fixture.mjs" "$T/db.sqlite" append sess_gg77 'going again' > /dev/null; : > "$LOG"
+wait_reports 2 || true
+check "a new part makes that answer moot: working again, until the record stands still and Desktop is asked again" "$(reports)" "--state working;--state idle --message the last turn failed in ZCode; nothing is running;"
+kill $RUNTIME; wait $RUNTIME 2>/dev/null
+for i in $(seq 1 40); do [ -f "$T/serve.rc" ] && break; sleep 0.1; done
+check "...and leaving it: exit 0, the tab kept" "$(cat "$T/serve.rc" 2>/dev/null) $(count "pane close $PG")" "0 0"
+# Anything else, or no answer at all: the record decides, as before.
+sleep 30 & RUNTIME=$!
+runtime sess_gg77 "$RUNTIME"; : > "$OUT"; : > "$LOG"; rm -f "$T/serve.rc"
+FAKE_STATUS=running HERDR_ZCODE_DESKTOP_EARLY_MS=400 viewer "$PG" sess_gg77
+for i in $(seq 1 100); do grep -q -F 'bridge status' "$LOG" 2>/dev/null && break; sleep 0.1; done; sleep 2.5
+check "Desktop says anything else: still working, as the record says" "$(reports) | $(count 'bridge status')" "--state working; | 1"
+kill $RUNTIME; wait $RUNTIME 2>/dev/null
+for i in $(seq 1 40); do [ -f "$T/serve.rc" ] && break; sleep 0.1; done
+sleep 30 & RUNTIME=$!
+runtime sess_gg77 "$RUNTIME"; : > "$OUT"; : > "$LOG"; rm -f "$T/serve.rc"
+HERDR_ZCODE_DESKTOP_BRIDGE=/nonexistent/bridge.mjs HERDR_ZCODE_DESKTOP_EARLY_MS=400 viewer "$PG" sess_gg77
+sleep 2.5
+check "Desktop cannot be asked: still working, as before" "$(reports)" "--state working;"
+kill $RUNTIME; wait $RUNTIME 2>/dev/null
+for i in $(seq 1 40); do [ -f "$T/serve.rc" ] && break; sleep 0.1; done
+
 echo "== default command: everything of this folder, every tab ready to talk"
 : > "$LOG"
 H="$(cd "$T/proj" && node "$SCRIPT" 2>&1 | plain /dev/stdin | sed -E 's/ +/ /g')"
@@ -365,6 +401,13 @@ check "asked for (HERDR_ZCODE_DESKTOP_IDLE_MS): a tab of a finished session that
   | perl -e 'alarm 25; exec @ARGV' script -q /dev/null env HERDR_PANE_ID=w2:p9 ZCODE_SESSION_DB_PATH="$T/missing.sqlite" HERDR_ZCODE_DESKTOP_BRIDGE="$REPO/test/fake-bridge.mjs" node "$SCRIPT" serve --session sess_cc33 > "$T/pty.out" 2>&1
 echo $? > "$T/pty.rc"
 check "by default a tab of a finished session stays a terminal: still there after 4 s without input; Ctrl+D is what leaves it" "$(cat "$T/still" 2>/dev/null) | $(cat "$T/pty.rc" 2>/dev/null) $(count 'release-agent w2:p9') | $(plain "$T/pty.out" | grep -c 'left the session') $(plain "$T/pty.out" | grep -c 'idle for')" "0 | 0 1 | 1 0"
+
+# a failed turn on the input line; there is nothing to stop, so Ctrl+C leaves
+: > "$LOG"; rm -f "$T/pty.rc"
+( for i in $(seq 1 150); do grep -q -F "bridge status" "$LOG" 2>/dev/null && break; sleep 0.1; done; sleep 2.6; printf '\003'; sleep 1.5 ) \
+  | perl -e 'alarm 25; exec @ARGV' script -q /dev/null env HERDR_PANE_ID="$PG" HERDR_ZCODE_DESKTOP_BRIDGE="$REPO/test/fake-bridge.mjs" FAKE_STATUS=error HERDR_ZCODE_DESKTOP_EARLY_MS=500 node "$SCRIPT" serve --session sess_gg77 > "$T/pty.out" 2>&1
+echo $? > "$T/pty.rc"
+check "a failed turn on the input line; nothing to stop, so Ctrl+C leaves, exit 0" "$(plain "$T/pty.out" | grep -q -E '● error the last turn failed in ZCode; nothing is running ›' && echo shown) | $(grep -c -F 'bridge stop' "$LOG") $(cat "$T/pty.rc" 2>/dev/null) $(plain "$T/pty.out" | grep -c 'left the session')" "shown | 0 0 1"
 
 echo "== serve: misuse"
 check "no pane id: usage, exit 2" "$(HERDR_PANE_ID= node "$SCRIPT" serve --session sess_zz 2>&1 | head -1; echo "rc=${PIPESTATUS[0]}")" "usage: herdr-zcode-desktop serve --session <sess_id>   (inside a Herdr pane)

@@ -40,7 +40,15 @@ const TICK_MS = 2000;
 const IDLE_EXIT_MS = Number(env("IDLE_MS")) || 0;
 const KEEPALIVE_MS = 30000;
 // States in which nothing is going on, so a tab may go idle.
-const IDLE_STATES = new Set(["idle", "unknown"]);
+const IDLE_STATES = new Set(["idle", "unknown", "error"]);
+// A turn that failed leaves nothing in the session's record: no step-finish,
+// no Stop hook, a step that merely never ends. ZCode Desktop knows (the task's
+// status is `error`); the viewer asks it, through the task list — the one read
+// that resumes nothing — once shortly after a turn begins, because a prompt can
+// be refused at once, and again while a working turn's record stands still.
+const EARLY_MS = Number(env("EARLY_MS")) || 5000;
+const STALL_MS = Number(env("STALL_MS")) || 2 * 60 * 1000;
+const FAILED_NOTE = "the last turn failed in ZCode; nothing is running";
 // A turn that really runs keeps its record fresh: a new step every so often,
 // a running tool touched as it goes. One that stopped without ZCode saying so
 // (the app was closed, the model failed) leaves its last message unfinished
@@ -685,7 +693,7 @@ const START_VIEWER = new Set(["created", "following", "reprinted"]);
 const DIM = "\x1b[90m", RESET = "\x1b[0m", BOLD = "\x1b[1m", CYAN = "\x1b[36m", RED = "\x1b[31m";
 const TAIL_MESSAGES = 40;
 
-const COLORS = { working: "\x1b[33m", blocked: "\x1b[31m", idle: "\x1b[32m" };
+const COLORS = { working: "\x1b[33m", blocked: "\x1b[31m", error: "\x1b[31m", idle: "\x1b[32m" };
 
 // What the viewer prints when the session's conversation cannot be read:
 // the state alone.
@@ -907,7 +915,9 @@ function modelSelectionFor(option) {
 }
 
 // What the session's newest message says about the turn. The hooks do not
-// report an interrupted turn; the session's own record does.
+// report an interrupted turn; the session's own record does. Beside the state:
+// when the record last changed (`seen`) and which record that was (`key`), so
+// ZCode Desktop's word of a turn is kept only for the record it was asked about.
 function turnState(db, id) {
   try {
     const last = db.prepare("SELECT id, data, time_updated FROM message WHERE session_id = ? ORDER BY sequence DESC LIMIT 1").get(id);
@@ -915,23 +925,33 @@ function turnState(db, id) {
     const rows = db.prepare("SELECT data, time_updated FROM part WHERE message_id = ? ORDER BY sequence").all(last.id);
     const parts = rows.map((row) => parseJson(row.data));
     const seen = Math.max(Number(last.time_updated) || 0, ...rows.map((row) => Number(row.time_updated) || 0));
+    const key = `${last.id}|${seen}`;
     const fresh = (ms) => Date.now() - seen < ms;
+    // One ask per turn: the turn is the user message that started it.
+    const working = () => ({ state: "working", key, seen, turn: turnOf(db, id, last.id) });
     if (parseJson(last.data)?.role === "assistant") {
       const tools = parts.filter((part) => part?.type === "tool").map((part) => part.state?.status);
-      if (tools.includes("pending")) return { state: fresh(TOOL_FRESH_MS) ? "blocked" : "idle" };
-      if (parts.some((part) => part?.type === "step-finish")) return { state: "idle" };
-      return { state: fresh(tools.includes("running") ? TOOL_FRESH_MS : STEP_FRESH_MS) ? "working" : "idle" };
+      if (tools.includes("pending")) return { state: fresh(TOOL_FRESH_MS) ? "blocked" : "idle", key, seen };
+      if (parts.some((part) => part?.type === "step-finish")) return { state: "idle", key, seen };
+      return fresh(tools.includes("running") ? TOOL_FRESH_MS : STEP_FRESH_MS) ? working() : { state: "idle", key, seen };
     }
     const texts = parts.filter((part) => part?.type === "text");
     // ZCode's own notes in the user's voice end a turn, none starts one: the
     // marker of a stopped one, a notice about the session's goal.
     const sources = texts.map((part) => part?.metadata?.source);
     const stopped = texts.some((part) => /^\[Request interrupted/.test(String(part.text ?? "").trim()));
-    if (stopped || sources.includes("interrupt_marker") || sources.includes("goal_state_change")) return { state: "idle" };
-    return { state: fresh(STEP_FRESH_MS) ? "working" : "idle" };
+    if (stopped || sources.includes("interrupt_marker") || sources.includes("goal_state_change")) return { state: "idle", key, seen };
+    return fresh(STEP_FRESH_MS) ? { state: "working", key, seen, turn: last.id } : { state: "idle", key, seen };
   } catch {
     return undefined;
   }
+}
+
+// The user message a turn hangs from: the newest one, notes ZCode writes in the
+// user's voice included. Without one in sight, the message itself stands in.
+function turnOf(db, id, fallback) {
+  const rows = db.prepare("SELECT id, data FROM message WHERE session_id = ? ORDER BY sequence DESC LIMIT 60").all(id);
+  return rows.find((row) => parseJson(row.data)?.role === "user")?.id ?? fallback;
 }
 
 // The front end when the tab is a terminal: a one-line editor fixed to the
@@ -1010,6 +1030,7 @@ function terminal(bridge) {
     const color = COLORS[view.state] || DIM;
     let note = "";
     if (view.state === "working" && view.message) note = ` ${DIM}${clean(view.message)}${RESET}`;
+    if (view.state === "error") note = ` ${DIM}${FAILED_NOTE}${RESET}`;
     if (view.state === "blocked") {
       const options = view.permission?.options ?? [];
       if (view.permission?.answering) note = ` ${DIM}submitting the answer…${RESET}`;
@@ -1312,6 +1333,35 @@ async function serve(id, once) {
   let permissionKey = "";
   let permissionLoading = false;
   let permissionCheckedAt = 0;
+  // The loop wakes at once when ZCode Desktop has answered, not a tick later.
+  let wake;
+  const pause = () => new Promise((resolve) => {
+    const timer = setTimeout(resolve, TICK_MS);
+    wake = () => { clearTimeout(timer); resolve(); };
+  });
+  // What ZCode Desktop was asked about the turn, and what it said. An answer
+  // belongs to the record it was asked about: the next part makes it moot.
+  const desktopAsk = { turn: undefined, key: "", since: 0, still: 0, early: false, last: 0, busy: false, said: undefined };
+  const failedTurn = (turn) => {
+    const now = Date.now();
+    if (!turn?.key) return;
+    if (desktopAsk.turn !== turn.turn) Object.assign(desktopAsk, { turn: turn.turn, since: now, early: false });
+    if (desktopAsk.key !== turn.key) Object.assign(desktopAsk, { key: turn.key, still: now, said: undefined });
+    if (desktopAsk.said === "error") view.state = "error";
+    const due = desktopAsk.said === "error" ? "" // known; only something new in the record changes it
+      : !desktopAsk.early && now - desktopAsk.since >= EARLY_MS ? "early"
+      : now - desktopAsk.still >= STALL_MS && now - desktopAsk.last >= STALL_MS ? "still" : "";
+    if (desktopAsk.busy || !due) return;
+    Object.assign(desktopAsk, { busy: true, last: now, early: desktopAsk.early || due === "early" });
+    const key = turn.key;
+    desktop("status", id, sessionMeta(db, id)?.directory ?? entry.cwd).then((reply) => {
+      desktopAsk.busy = false;
+      if (desktopAsk.key === key) desktopAsk.said = reply.ok ? reply.status : undefined;
+      wake?.();
+    });
+  };
+  // Herdr has no state for a failed turn: idle, with what happened.
+  const reported = () => (view.state === "error" ? ["idle", FAILED_NOTE] : [view.state, view.message]);
   const loadPermission = async () => {
     if (permissionLoading) return;
     permissionLoading = true;
@@ -1353,6 +1403,7 @@ async function serve(id, once) {
     const turn = turnState(db, id);
     view.title = meta?.title ?? hooked.title ?? "";
     view.state = hooked.state === "blocked" ? "blocked" : turn?.state ?? hooked.state ?? "unknown";
+    if (view.state === "working") failedTurn(turn);
     view.message = view.state === "working" || view.state === "blocked" ? hooked.message ?? "" : "";
     if (view.state === "blocked") {
       const requestId = hooked.requestId || "";
@@ -1372,13 +1423,15 @@ async function serve(id, once) {
       if (!transcript) renderStatus({ session: id }, entry, { ...view, hint: HINT_READ });
       else if (view.state === "blocked") {
         say(`\n${RED}⏸ ${clean(view.message) || "waiting for a decision"}${RESET}\n`);
+      } else if (view.state === "error") {
+        say(`\n${RED}✗ ${FAILED_NOTE}${RESET}\n`);
       } else if (shown.state === "blocked") {
         say(`${DIM}resumed${RESET}\n`);
       }
       // Report on every change (Herdr hears of it from the hook too; this is
       // what keeps the pane's agent alive after a Herdr restart), and now and
       // then in between.
-      reportState(id, pane, view.state, view.message);
+      reportState(id, pane, ...reported());
       shown.key = key;
       shown.at = Date.now();
       shown.state = view.state;
@@ -1391,7 +1444,7 @@ async function serve(id, once) {
       }
       client?.refresh();
     } else if (Date.now() - shown.at > KEEPALIVE_MS) {
-      reportState(id, pane, view.state, view.message);
+      reportState(id, pane, ...reported());
       shown.at = Date.now();
     }
     if (transcript) {
@@ -1419,7 +1472,7 @@ async function serve(id, once) {
       }
     }
     if (leaving) continue;
-    await sleep(TICK_MS);
+    await pause();
   }
   client?.end();
   clear();

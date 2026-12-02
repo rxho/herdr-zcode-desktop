@@ -128,6 +128,12 @@ async function inRenderer(input) {
   }
   const task = await findTask();
   if (!task) throw new Error(`ZCode Desktop does not list ${input.session} under ${input.workspace}`);
+  // What ZCode says of the task itself: a turn that failed is `error` there,
+  // and its record says nothing. The list is the only thing read here: a
+  // snapshot or the settings make ZCode resume the session (SessionStart).
+  if (input.op === "status") {
+    return { ...result, status: typeof task.status === "string" ? task.status : undefined, updatedAt: task.updatedAt, title: task.title };
+  }
   if (input.op === "config") {
     return { ...result, options: await tasks.getTaskConfigOptions({ taskId: task.taskId }) };
   }
@@ -292,8 +298,8 @@ async function run(input, payload) {
 const [op, session, workspace, ...more] = process.argv.slice(2);
 try {
   const id = op === "new" ? "sess_new" : session;
-  if (!["doctor", "config", "permission", "send", "stop", "answer", "set-model", "set-mode", "new"].includes(op) || !/^sess_[A-Za-z0-9_-]{1,128}$/.test(id) || !workspace?.startsWith("/")) {
-    throw new Error("usage: desktop-bridge.mjs <doctor|config|permission|new|send|stop|answer|set-model|set-mode> <sess_id|-> <workspace path>");
+  if (!["status", "doctor", "config", "permission", "send", "stop", "answer", "set-model", "set-mode", "new"].includes(op) || !/^sess_[A-Za-z0-9_-]{1,128}$/.test(id) || !workspace?.startsWith("/")) {
+    throw new Error("usage: desktop-bridge.mjs <status|doctor|config|permission|new|send|stop|answer|set-model|set-mode> <sess_id|-> <workspace path>");
   }
   const payload = ["send", "answer", "set-model", "set-mode", "new"].includes(op) ? await readStdin() : {};
   if (["send", "new"].includes(op) && typeof payload.text !== "string") throw new Error(`${op} needs {\"text\": \"...\"} on stdin`);

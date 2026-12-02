@@ -8,6 +8,7 @@
 //                     | age <id> <ms>                 the newest message is that much older
 //                     | notice <id>                   a note ZCode writes in the user's voice
 //                     | step <id> <running|pending> <age-ms>   an assistant step with a tool at it
+//                     | bare <id> <age-ms>                     a turn that failed at once: a prompt and a step-start
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 
@@ -79,6 +80,10 @@ if (what === "seed") {
     [0, { type: "step-start" }],
     [1, { type: "tool", tool: "Bash", state: { status: b, input: { command: "npm test" }, title: "run tests" } }],
   ], Number(c));
+} else if (what === "bare") {
+  // What ZCode keeps of a turn that failed at once: the prompt, the step's start.
+  insert(a, "user", [[0, { type: "text", text: "do the thing" }]], Number(b));
+  insert(a, "assistant", [[0, { type: "step-start" }]], Number(b) - 300);
 }
 
 // One message with its parts, written age ms ago; returns the message id.
