@@ -978,6 +978,9 @@ function terminal(bridge) {
   let picker;
   let pickerGeneration = 0;
 
+  // ZCode reports the current model with its reasoning level appended
+  // (`provider/model$max`); an option's value has none.
+  const plainValue = (value) => String(value ?? "").split("$")[0];
   const pickerLabel = (option) => `${option.name || option.value}${option.modelProviderName ? ` · ${option.modelProviderName}` : ""}`;
   const closePicker = () => { picker = undefined; pickerGeneration += 1; };
   const openPicker = async (kind) => {
@@ -991,11 +994,12 @@ function terminal(bridge) {
       append(`\n${RED}could not read ${kind} options: ${clean(reply.error || "not available")}${RESET}\n`);
       return;
     }
-    const selected = Math.max(0, config.options.findIndex((option) => option.value === config.currentValue));
+    const isCurrent = (option) => plainValue(option.value) === plainValue(config.currentValue);
+    const selected = Math.max(0, config.options.findIndex(isCurrent));
     picker = { kind, options: config.options, selected, applying: false };
     const title = kind === "model" ? "Model / provider" : "Approval mode";
     append(`\n${DIM}${title} — ↑↓ choose, Enter applies, Esc closes${RESET}\n` + config.options.map((option, index) =>
-      `${DIM}${String(index + 1).padStart(2)}  ${oneLine(pickerLabel(option), 70)}${option.value === config.currentValue ? "  (current)" : ""}${RESET}\n`,
+      `${DIM}${String(index + 1).padStart(2)}  ${oneLine(pickerLabel(option), 70)}${isCurrent(option) ? "  (current)" : ""}${RESET}\n`,
     ).join(""));
   };
   const applyPicker = async () => {
@@ -1012,6 +1016,15 @@ function terminal(bridge) {
       return;
     }
     closePicker();
+    // ZCode answers ok and still may keep the old one (Plan mode in Desktop 4.2.0):
+    // its own word of what is current decides, not the ok.
+    const group = reply.options?.find((item) => item.id === current.kind);
+    const now = group?.currentValue;
+    if (now !== undefined && now !== null && plainValue(now) !== plainValue(option.value)) {
+      const kept = group.options?.find((item) => plainValue(item.value) === plainValue(now));
+      append(`\n${RED}✗ ZCode did not switch to ${clean(pickerLabel(option))}; it is still ${clean(kept ? pickerLabel(kept) : String(now))}${RESET}\n`);
+      return;
+    }
     append(`\n${DIM}✓ ${current.kind === "model" ? "Model" : "Approval mode"}: ${clean(pickerLabel(option))}${RESET}\n`);
   };
   const movePicker = (step) => {

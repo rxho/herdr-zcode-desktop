@@ -383,6 +383,17 @@ echo '{"state":"idle","message":"","updatedAt":4}' > "$HERDR_ZCODE_DESKTOP_HOME/
 echo $? > "$T/pty.rc"
 check "the cursor is visible while the tab is in use, not only after leaving" "$(cat "$T/cursor" 2>/dev/null)" "visible"
 check "Ctrl+O changes provider/model; Ctrl+P then 4 changes approval to Full access" "$(grep -F 'bridge ' "$LOG" | cut -d' ' -f2 | tr '\n' ' ') | $(grep -F 'bridge set-model ' "$LOG" | cut -d' ' -f5-) | $(grep -F 'bridge set-mode ' "$LOG" | cut -d' ' -f5-) | $(plain "$T/pty.out" | grep -c '✓ Approval mode: Full access') | $(cat "$T/pty.rc" 2>/dev/null)" "config set-model config set-mode  | {\"modelSelection\":{\"providerId\":\"provider\",\"modelId\":\"new\",\"options\":{\"reasoningLevel\":\"max\"}}} | {\"mode\":\"yolo\"} | 1 | 0"
+check "the list marks the current model, although ZCode reports it with its reasoning level appended" "$(plain "$T/pty.out" | grep -c -E '^ ?1  Old model · Provider A  \(current\)') | $(plain "$T/pty.out" | grep -c '✓ Model: New model · Provider B')" "1 | 1"
+# Plan mode in Desktop 4.2.0: ZCode answers ok and keeps the mode. The tab says
+# that, with what the mode still is; it does not tick.
+: > "$LOG"; rm -f "$T/pty.rc"
+( for i in $(seq 1 120); do grep -q -F "report-agent w2:p9" "$LOG" 2>/dev/null && break; sleep 0.1; done
+  sleep 0.4; printf '\020'
+  for i in $(seq 1 80); do grep -q -F "bridge config" "$LOG" 2>/dev/null && break; sleep 0.1; done
+  sleep 0.4; printf '3'; sleep 1.2; printf '\004'; sleep 1.5 ) \
+  | perl -e 'alarm 25; exec @ARGV' script -q /dev/null env HERDR_PANE_ID=w2:p9 ZCODE_SESSION_DB_PATH="$T/missing.sqlite" HERDR_ZCODE_DESKTOP_BRIDGE="$REPO/test/fake-bridge.mjs" FAKE_REFUSE_MODE=plan node "$SCRIPT" serve --session sess_cc33 > "$T/pty.out" 2>&1
+echo $? > "$T/pty.rc"
+check "Ctrl+P then 3, a mode ZCode keeps: said as kept, with what it still is; no tick" "$(grep -F 'bridge set-mode ' "$LOG" | cut -d' ' -f5-) | $(plain "$T/pty.out" | grep -c '✗ ZCode did not switch to Plan mode; it is still Ask before changes') | $(plain "$T/pty.out" | grep -c '✓ Approval mode') | $(cat "$T/pty.rc" 2>/dev/null)" "{\"mode\":\"plan\"} | 1 | 0 | 0"
 kill $RUNTIME 2>/dev/null; wait $RUNTIME 2>/dev/null
 # a finished session (no ZCode process on it) and nobody typing: the input
 # simply ends, and the tab's viewer goes after the idle time
