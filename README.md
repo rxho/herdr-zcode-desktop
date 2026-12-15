@@ -91,8 +91,8 @@ Both lists mark the current one and support ↑↓ and Enter, or a number key. E
 closes the list without changing anything.
 
 The tab reports what ZCode says afterwards, not only that the request was
-accepted. ZCode Desktop 4.2.0 answers **Plan mode** with ok and keeps the old
-mode; the tab then says so:
+accepted. ZCode Desktop 4.2.0 and 4.2.1 answer **Plan mode** with ok and keep
+the old mode; the tab then says so:
 
 ```text
 ✗ ZCode did not switch to Plan mode; it is still Ask before changes
@@ -143,8 +143,8 @@ bash test/run.sh
 ```
 
 A fake Herdr, a temporary session database, a fake bridge. Nothing on the
-machine is touched. Verified on macOS with ZCode Desktop 4.0.0, 4.1.2 and 4.2.0,
-and Herdr 0.9.5.
+machine is touched. Verified on macOS with ZCode Desktop 4.0.0, 4.1.2, 4.2.0
+and 4.2.1, and Herdr 0.9.5.
 
 ## Limits
 
