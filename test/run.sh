@@ -342,6 +342,14 @@ check "a followed session: the viewer leaves, tab closed, marked dismissed" "$(c
 kill $RUNTIME; wait $RUNTIME 2>/dev/null
 check "hide: a session that was never shown" "$(node "$SCRIPT" hide sess_kk01 2>&1; echo "rc=$?")" "herdr-zcode-desktop: nothing shown matches sess_kk01
 rc=1"
+# Shown, hidden, shown again — all within moments. The viewer requested for the
+# first tab is not the new tab's: the new tab must get one of its own.
+: > "$LOG"
+node "$SCRIPT" show bb22 > /dev/null 2>&1
+node "$SCRIPT" hide bb22 > /dev/null 2>&1
+: > "$LOG"
+node "$SCRIPT" show bb22 > "$T/show.out" 2>&1
+check "shown again at once after a hide: a new tab, whose viewer is started" "$(sed -E 's/: type.*//' "$T/show.out") | $(grep -c -F 'pane run' "$LOG") | $(mapget sess_bb22 | sed -E 's/.*("dismissed".*)/\1/')" "herdr-zcode-desktop: sess_bb22 in pane $(field sess_bb22 pane), ready | 1 | \"dismissed\":false,\"runtimePid\":false}"
 
 echo "== list"
 for s in aa14 ff66 ee55 aa11; do node "$REPO/test/fixture.mjs" "$T/db.sqlite" touch "sess_$s"; done

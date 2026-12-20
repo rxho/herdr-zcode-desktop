@@ -653,6 +653,7 @@ function project(session, view, { live = false, create = true, again = false, ru
       mine = { ...mine, ...made, runtimePid: live ? runtimePid ?? mine?.runtimePid : undefined };
       if (!live) mine.printedAt = session.time_updated ?? Date.now();
       delete mine.dismissed; // a tab made on request is wanted, whatever was closed before
+      delete mine.startedAt; // that viewer was for the old tab; this one still needs its own
       map[id] = mine;
       outcome = "created";
     } else {
