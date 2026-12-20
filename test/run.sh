@@ -477,20 +477,20 @@ check "the link runs the tool" "$("$BIN/herdr-zcode-desktop" list --limit 1 > /d
 node "$SCRIPT" doctor > "$T/doctor.out" 2>&1 || true
 check "doctor: node, herdr, database, hooks, command" "$(plain "$T/doctor.out" | grep -c -E '^  ok    (node|herdr|session database|hooks|command) ')" "5"
 # doctor's lines on ZCode Desktop, the bridge and the session check, with runs of spaces collapsed
-doctorlines() { grep -E '^  (ok|fail|note) {2,}(ZCode Desktop|bridge|session) {2,}' "$1" | sed -E 's/ +/ /g'; }
+doctorlines() { grep -E '^  (ok|fail|note) {2,}(ZCode Desktop|control|session) {2,}' "$1" | sed -E 's/ +/ /g'; }
 check "doctor: ZCode Desktop not running is the bridge's to say, and a note, not a failure" "$(doctorlines "$T/doctor.out" | tr '\n' '|') | $(grep -F 'bridge reach' "$LOG" | cut -d' ' -f2-3)" " note ZCode Desktop not running — send, stop and new need it| | reach -"
 : > "$LOG"
 FAKE_DESKTOP=1 node "$SCRIPT" doctor > "$T/doctor.out" 2>&1; echo "rc=$?" > "$T/doctor.rc"
-check "doctor with ZCode Desktop: its version, and the bridge with every method a tab types through" "$(doctorlines "$T/doctor.out" | tr '\n' '|') | $(cat "$T/doctor.rc") | $(grep -F 'bridge reach' "$LOG" | cut -d' ' -f2-)" " ok ZCode Desktop 4.2.1, running| ok bridge 7 of 7 methods; 5 session(s) of $T/proj listed| note session not checked: herdr-zcode-desktop doctor <id> also reads one session's models and approval modes (ZCode resumes it)| | rc=0 | reach - $T/proj {}"
+check "doctor with ZCode Desktop: its version, and that it still offers every call a tab makes" "$(doctorlines "$T/doctor.out" | tr '\n' '|') | $(cat "$T/doctor.rc") | $(grep -F 'bridge reach' "$LOG" | cut -d' ' -f2-)" " ok ZCode Desktop 4.2.1, running| ok control all 7 calls a tab makes; 5 session(s) of $T/proj listed| note session not checked: herdr-zcode-desktop doctor <id> also reads one session's models and approval modes (ZCode resumes it)| | rc=0 | reach - $T/proj {}"
 FAKE_DESKTOP=1 FAKE_METHODS_MISSING=setMode,resumeTask node "$SCRIPT" doctor > "$T/doctor.out" 2>&1; echo "rc=$?" > "$T/doctor.rc"
-check "doctor: a method ZCode no longer offers fails, named, exit 1" "$(doctorlines "$T/doctor.out" | grep -E '^ fail ') | $(cat "$T/doctor.rc")" " fail bridge 4.2.1: ZCode no longer offers resumeTask, setMode; this tool needs an update | rc=1"
+check "doctor: a method ZCode no longer offers fails, named, exit 1" "$(doctorlines "$T/doctor.out" | grep -E '^ fail ') | $(cat "$T/doctor.rc")" " fail control 4.2.1: ZCode no longer offers resumeTask, setMode; this tool needs an update | rc=1"
 FAKE_DESKTOP=1 FAKE_VERSION=4.3.0 node "$SCRIPT" doctor > "$T/doctor.out" 2>&1; echo "rc=$?" > "$T/doctor.rc"
 check "doctor: a ZCode newer than this release was checked with is a note, not a failure" "$(doctorlines "$T/doctor.out" | grep -F ' is newer than ') | $(cat "$T/doctor.rc")" " note ZCode Desktop 4.3.0 is newer than 4.2.1, the newest version this release was checked with | rc=0"
 FAKE_DESKTOP=1 FAKE_BRIDGE=down node "$SCRIPT" doctor > "$T/doctor.out" 2>&1; echo "rc=$?" > "$T/doctor.rc"
-check "doctor: a Desktop the bridge cannot reach fails, with ZCode's reason" "$(doctorlines "$T/doctor.out" | tr '\n' '|') | $(cat "$T/doctor.rc")" " fail bridge cannot reach ZCode Desktop: ZCode renderer service provider is unavailable| | rc=1"
+check "doctor: a Desktop the bridge cannot reach fails, with ZCode's reason" "$(doctorlines "$T/doctor.out" | tr '\n' '|') | $(cat "$T/doctor.rc")" " fail control cannot reach ZCode Desktop: ZCode renderer service provider is unavailable| | rc=1"
 : > "$LOG"
 FAKE_DESKTOP=1 node "$SCRIPT" doctor aa11 > "$T/doctor.out" 2>&1; echo "rc=$?" > "$T/doctor.rc"
-check "doctor <id>: reads that session's models and approval modes, as the pickers do" "$(doctorlines "$T/doctor.out" | tr '\n' '|') | $(cat "$T/doctor.rc") | $(grep -F 'bridge config' "$LOG" | cut -d' ' -f2-)" " ok ZCode Desktop 4.2.1, running| ok bridge 7 of 7 methods; 5 session(s) of $T/proj listed| ok session sess_aa11: 2 model(s); approval mode Ask before changes| | rc=0 | config sess_aa11 $T/proj {}"
+check "doctor <id>: reads that session's models and approval modes, as the pickers do" "$(doctorlines "$T/doctor.out" | tr '\n' '|') | $(cat "$T/doctor.rc") | $(grep -F 'bridge config' "$LOG" | cut -d' ' -f2-)" " ok ZCode Desktop 4.2.1, running| ok control all 7 calls a tab makes; 5 session(s) of $T/proj listed| ok session sess_aa11: 2 model(s); approval mode Ask before changes| | rc=0 | config sess_aa11 $T/proj {}"
 node "$SCRIPT" uninstall > "$T/uninstall.out"
 check "uninstall removes only ours, and the link" "$(summ) | $(sed -E 's/ from .*//; s/herdr-zcode-desktop: //' "$T/uninstall.out" | paste -sd '|' -) | $(ls "$BIN" | tr '\n' ' ')" "PermissionRequest=0/0 PostToolUse=0/0 PostToolUseFailure=0/0 PreToolUse=0/0 SessionStart=0/0 Stop=0/1 UserPromptSubmit=0/0 enabled=true plugins={\"x\":1} timeout=- | removed 7 registration(s)|command removed ($BIN/herdr-zcode-desktop) | "
 printf '%s' '{"hooks":{"enabled":false}}' > "$S"

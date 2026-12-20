@@ -1816,7 +1816,7 @@ async function doctor(query) {
   const reach = await desktop("reach", "-", folder);
   let running = false;
   if (!reach?.ok) {
-    ok = doctorLine(false, "bridge", `cannot reach ZCode Desktop: ${reach?.error || "no answer"}`) && ok;
+    ok = doctorLine(false, "control", `cannot reach ZCode Desktop: ${reach?.error || "no answer"}`) && ok;
   } else if (reach.running !== true) {
     doctorLine(null, "ZCode Desktop", "not running — send, stop and new need it");
   } else {
@@ -1829,11 +1829,11 @@ async function doctor(query) {
     }
     const missing = BRIDGE_METHODS.filter((name) => !Array.isArray(reach.methods) || !reach.methods.includes(name));
     if (missing.length) {
-      ok = doctorLine(false, "bridge", `${shown}ZCode no longer offers ${missing.join(", ")}; this tool needs an update`) && ok;
+      ok = doctorLine(false, "control", `${shown}ZCode no longer offers ${missing.join(", ")}; this tool needs an update`) && ok;
     } else if (reach.error || !Number.isInteger(reach.listed)) {
-      ok = doctorLine(false, "bridge", `${shown}cannot list the sessions of ${shortHome(folder)}: ${reach.error || "no answer"}`) && ok;
+      ok = doctorLine(false, "control", `${shown}cannot list the sessions of ${shortHome(folder)}: ${reach.error || "no answer"}`) && ok;
     } else {
-      ok = doctorLine(true, "bridge", `${BRIDGE_METHODS.length} of ${BRIDGE_METHODS.length} methods; ${reach.listed} session(s) of ${shortHome(folder)} listed`) && ok;
+      ok = doctorLine(true, "control", `all ${BRIDGE_METHODS.length} calls a tab makes; ${reach.listed} session(s) of ${shortHome(folder)} listed`) && ok;
     }
   }
 

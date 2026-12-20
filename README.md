@@ -123,37 +123,34 @@ herdr-zcode-desktop doctor
 
 `update` fast-forwards this checkout (`fetch` + `pull --ff-only`) and refuses
 if you have local changes. `doctor` then reaches ZCode Desktop and checks that
-every method a tab types through is still there:
+ZCode Desktop still offers every call a tab makes:
 
 ```text
   ok    ZCode Desktop     4.2.1, running
-  ok    bridge            7 of 7 methods; 12 session(s) of ~/code/my-app listed
+  ok    control           all 7 calls a tab makes; 12 session(s) of ~/code/my-app listed
   note  session           not checked: herdr-zcode-desktop doctor <id> also reads one session's models and approval modes (ZCode resumes it)
 ```
 
 That check reads the task list only: nothing is sent and no session is
 resumed. A ZCode newer than the version this release was checked with is
-pointed out. If the `bridge` line fails, reading conversations still works;
+pointed out. If the `control` line fails, reading conversations still works;
 typing into a tab does not, until this tool is updated. `doctor <id>` also
 reads one session's models and approval modes, as Ctrl+O and Ctrl+P do.
 
 Tabs already open keep the previous code until you open them again.
 
-## How it works
+## What it touches
 
-Each session is a Herdr tab in the workspace of its folder (the workspace
-whose first pane was opened there, or whose label is the folder name). The
-conversation is read from `~/.zcode/cli/db/db.sqlite` (read-only). Send, stop,
-approval answers and new go through `desktop-bridge.mjs`, which reaches the
-Desktop window's own `sendPrompt` / `stopGeneration` / `respondPermission` /
-`setModel` / `setMode` — the step most likely to break on an upgrade.
+- **Reads** the conversation from ZCode's session database,
+  `~/.zcode/cli/db/db.sqlite`, and never writes to it.
+- **Drives** ZCode Desktop through its private internals to send, stop, answer
+  approvals, start sessions, and change the model or approval mode.
+- **Asks** ZCode Desktop's task list whether a turn failed. That read changes
+  nothing and resumes no session.
+- **Keeps** its own state in `~/.local/state/herdr-zcode-desktop/`.
 
-A failed turn leaves nothing in that database, so a tab asks ZCode Desktop's
-task list whether the turn failed. That read changes nothing and resumes no
-session; a tab asks once shortly after a turn begins and again when a working
-turn's record has stood still for two minutes.
-
-State lives in `~/.local/state/herdr-zcode-desktop/`.
+Each session is a tab in the workspace of its folder: the one whose first pane
+was opened there, or whose label is the folder's name.
 
 ## Tests
 
@@ -161,9 +158,9 @@ State lives in `~/.local/state/herdr-zcode-desktop/`.
 bash test/run.sh
 ```
 
-A fake Herdr, a temporary session database, a fake bridge. Nothing on the
-machine is touched. Verified on macOS with ZCode Desktop 4.0.0, 4.1.2, 4.2.0
-and 4.2.1, and Herdr 0.9.5.
+A fake Herdr, a temporary session database, a stand-in for ZCode Desktop.
+Nothing on the machine is touched. Verified on macOS with ZCode Desktop 4.0.0,
+4.1.2, 4.2.0 and 4.2.1, and Herdr 0.9.5.
 
 ## Limits
 

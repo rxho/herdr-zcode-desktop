@@ -19,9 +19,17 @@ Keep `desktop-bridge.mjs` as the only file that talks to ZCode Desktop. Its
 private renderer API is the part most likely to break on a ZCode upgrade.
 Conversation reads use the session database read-only.
 
+A failed turn leaves nothing in that database, so a viewer asks ZCode
+Desktop's task list whether the turn failed: through the passive `status` op,
+shortly after a turn begins and again when a working turn's record has stood
+still. `getTaskSnapshot` and `getTaskConfigOptions` make ZCode resume the
+session, so nothing may poll them.
+
 Add a regression check for behavior changes. User-facing commands, errors and
 README examples should describe the resulting behavior, not the implementation
-history.
+history. The README says what the tool does and what it touches; how it is
+built — file names, private method names, polling intervals — belongs here or
+in code comments.
 
 For cleanup in tests, terminate only processes started by the suite, by PID or
 process tree. Never use command-line pattern kills: real viewers can have the
