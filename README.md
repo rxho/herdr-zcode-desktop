@@ -60,7 +60,7 @@ characters are enough).
 | `new "first message"` | start a session in ZCode Desktop in this folder, and open it |
 | `list [folder]` | sessions, newest first |
 | `show <id>` / `hide <id>` | add a tab without switching to it, or take it away |
-| `doctor` | check the install |
+| `doctor [id]` | check the install and ZCode Desktop; with a session, its models and approval modes too |
 | `update` | `git fetch` and fast-forward this checkout |
 | `--help` / `--version` | command help / package version |
 
@@ -117,16 +117,27 @@ has the task as failed.
 ## After a ZCode upgrade
 
 ```bash
-node desktop-bridge.mjs doctor <sess_id> <folder>
+herdr-zcode-desktop update
+herdr-zcode-desktop doctor
 ```
 
-That call changes nothing in ZCode. It does make ZCode resume the session, as
-opening the task there does. If it fails, send / stop / new will too, until the
-bridge is updated. Reading conversations does not go through the bridge.
+`update` fast-forwards this checkout (`fetch` + `pull --ff-only`) and refuses
+if you have local changes. `doctor` then reaches ZCode Desktop and checks that
+every method a tab types through is still there:
 
-`herdr-zcode-desktop update` fast-forwards this git checkout (`fetch` +
-`pull --ff-only`) and refuses if you have local changes. Tabs already open
-keep the previous code until you open them again.
+```text
+  ok    ZCode Desktop     4.2.1, running
+  ok    bridge            7 of 7 methods; 12 session(s) of ~/code/my-app listed
+  note  session           not checked: herdr-zcode-desktop doctor <id> also reads one session's models and approval modes (ZCode resumes it)
+```
+
+That check reads the task list only: nothing is sent and no session is
+resumed. A ZCode newer than the version this release was checked with is
+pointed out. If the `bridge` line fails, reading conversations still works;
+typing into a tab does not, until this tool is updated. `doctor <id>` also
+reads one session's models and approval modes, as Ctrl+O and Ctrl+P do.
+
+Tabs already open keep the previous code until you open them again.
 
 ## How it works
 

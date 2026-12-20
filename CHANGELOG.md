@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- `doctor` now reaches ZCode Desktop and checks that every method a tab types
+  through is still there, and points out a ZCode newer than the version this
+  tool was checked with. `doctor <id>` also reads one session's models and
+  approval modes.
+- `desktop-bridge.mjs` is what the command runs, not something to run by hand:
+  the README no longer asks for it.
+
 ## 0.1.0 — 2026-12-20
 
 Initial public release.

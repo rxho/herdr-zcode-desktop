@@ -17,8 +17,11 @@
 //
 // Everything else in herdr-zcode-desktop talks to this file, not to ZCode Desktop, so
 // a sturdier channel (a plugin extension, say) would replace this file alone.
+// After a ZCode upgrade, run `herdr-zcode-desktop doctor`. These are for keeping
+// this file working:
 //
-//   node desktop-bridge.mjs doctor <session> <workspace>
+//   node desktop-bridge.mjs reach   -        <workspace>   version, methods, the task list of that folder: what doctor asks
+//   node desktop-bridge.mjs inspect <session> <workspace>   everything ZCode says of one task (it resumes the session)
 //   node desktop-bridge.mjs config <session> <workspace>   available models and approval modes
 //   node desktop-bridge.mjs permission <session> <workspace>   pending approval request and its options
 //   node desktop-bridge.mjs send   <session> <workspace>   {"text": "..."} on stdin
@@ -39,13 +42,17 @@ const INSPECTOR_LIST = "http://127.0.0.1:9229/json/list";
 const LOCK_PATH = "/tmp/zcode-renderer-proxy.lock";
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function mainPid() {
-  const rows = execFileSync("/bin/ps", ["-axo", "pid=,ppid=,comm="], { encoding: "utf8" })
+function mainPids() {
+  return execFileSync("/bin/ps", ["-axo", "pid=,ppid=,comm="], { encoding: "utf8" })
     .split("\n").map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/)).filter(Boolean)
-    .map((match) => ({ pid: Number(match[1]), ppid: Number(match[2]), command: match[3].trim() }))
-    .filter((row) => row.command === "ZCode" && row.ppid === 1);
-  if (rows.length !== 1) throw new Error(rows.length ? `found ${rows.length} ZCode main processes` : "ZCode Desktop is not running");
-  return rows[0].pid;
+    .filter((match) => match[3].trim() === "ZCode" && Number(match[2]) === 1)
+    .map((match) => Number(match[1]));
+}
+
+function mainPid() {
+  const pids = mainPids();
+  if (pids.length !== 1) throw new Error(pids.length ? `found ${pids.length} ZCode main processes` : "ZCode Desktop is not running");
+  return pids[0];
 }
 
 async function inspectorTarget() {
@@ -103,7 +110,12 @@ async function inRenderer(input) {
   const findTask = async () => (await listTasks(input.workspace)).find((task) => task?.taskId === input.session) || null;
   const result = { ok: true, op: input.op, methods: ["resumeTask", "sendPrompt", "stopGeneration", "respondPermission", "getTaskConfigOptions", "setModel", "setMode"].filter((name) => typeof tasks[name] === "function") };
 
-  if (input.op === "doctor") {
+  if (input.op === "reach") {
+    // The task list alone: it is passive, and resumes no session.
+    const items = await listTasks(input.workspace).catch((error) => ({ error: String(error?.message || error).split("\n")[0] }));
+    return { ...result, running: true, listed: Array.isArray(items) ? items.length : undefined, error: items?.error };
+  }
+  if (input.op === "inspect") {
     const task = await findTask();
     const scopes = [];
     for (const workspacePath of input.more || []) {
@@ -189,8 +201,12 @@ function mainExpression(input) {
     if (windows.length === 0) throw new Error('No ZCode renderer window found');
     let lastError;
     for (const window of windows) {
-      try { return await window.executeJavaScript(${JSON.stringify(page)}, true); }
-      catch (error) { lastError = error; }
+      try {
+        const reply = await window.executeJavaScript(${JSON.stringify(page)}, true);
+        // The app's version is the main process's to know.
+        if (${JSON.stringify(input.op)} === 'reach' && reply && typeof reply === 'object') reply.version = electron.app?.getVersion?.() ?? null;
+        return reply;
+      } catch (error) { lastError = error; }
     }
     throw lastError;
   })()`;
@@ -272,6 +288,8 @@ async function readStdin() {
 }
 
 async function run(input, payload) {
+  // Whether ZCode Desktop is running is this file's to say, so doctor asks here.
+  if (input.op === "reach" && mainPids().length === 0) return { ok: true, op: input.op, running: false };
   const release = await lock(8000);
   let inspector;
   let opened = false;
@@ -295,11 +313,14 @@ async function run(input, payload) {
   }
 }
 
+const OPS = ["status", "reach", "inspect", "config", "permission", "send", "stop", "answer", "set-model", "set-mode", "new"];
+// `reach` and `new` name no session: `-` stands in for one.
+const NO_SESSION = ["reach", "new"];
 const [op, session, workspace, ...more] = process.argv.slice(2);
 try {
-  const id = op === "new" ? "sess_new" : session;
-  if (!["status", "doctor", "config", "permission", "send", "stop", "answer", "set-model", "set-mode", "new"].includes(op) || !/^sess_[A-Za-z0-9_-]{1,128}$/.test(id) || !workspace?.startsWith("/")) {
-    throw new Error("usage: desktop-bridge.mjs <status|doctor|config|permission|new|send|stop|answer|set-model|set-mode> <sess_id|-> <workspace path>");
+  const id = NO_SESSION.includes(op) ? "-" : session;
+  if (!OPS.includes(op) || (!NO_SESSION.includes(op) && !/^sess_[A-Za-z0-9_-]{1,128}$/.test(id)) || !workspace?.startsWith("/")) {
+    throw new Error(`usage: desktop-bridge.mjs <${OPS.join("|")}> <sess_id|-> <workspace path>`);
   }
   const payload = ["send", "answer", "set-model", "set-mode", "new"].includes(op) ? await readStdin() : {};
   if (["send", "new"].includes(op) && typeof payload.text !== "string") throw new Error(`${op} needs {\"text\": \"...\"} on stdin`);

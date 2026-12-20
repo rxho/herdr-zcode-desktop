@@ -30,10 +30,12 @@ same script name and similar session prefixes.
 ## Verify a ZCode upgrade
 
 Check `schema_migration` and the columns used from the session database, run the
-suite, then verify bridge operations on a throwaway Desktop task. Do not send
-prompts, approvals, model changes or mode changes to a user's existing session.
-The runtime log at `~/.zcode/cli/log/zcode-<date>.jsonl` contains detailed turn
-failures.
+suite, run `herdr-zcode-desktop doctor`, then verify bridge operations on a
+throwaway Desktop task. Do not send prompts, approvals, model changes or mode
+changes to a user's existing session. The runtime log at
+`~/.zcode/cli/log/zcode-<date>.jsonl` contains detailed turn failures. When all
+of it holds, set `VERIFIED_WITH` in `herdr-zcode-desktop.mjs` and the verified
+list in the README to the new version.
 
 ## Commits
 

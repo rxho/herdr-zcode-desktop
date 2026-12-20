@@ -18,7 +18,23 @@ const MODELS = [
 ];
 const answer = (value) => process.stdout.write(`${JSON.stringify({ ok: true, op, ...value })}\n`);
 
-if (op === "status") {
+if (op === "reach") {
+  // What doctor asks: whether ZCode Desktop is running and what it offers.
+  // FAKE_DESKTOP: running. FAKE_METHODS_MISSING, FAKE_VERSION: as named.
+  // FAKE_BRIDGE=down: it cannot be reached.
+  if (process.env.FAKE_BRIDGE === "down") {
+    process.stderr.write("zcode-desktop-bridge: ZCode renderer service provider is unavailable\n");
+    process.exitCode = 1;
+  } else if (process.env.FAKE_DESKTOP) {
+    const gone = (process.env.FAKE_METHODS_MISSING || "").split(",");
+    answer({
+      running: true,
+      version: process.env.FAKE_VERSION || "4.2.1",
+      methods: ["resumeTask", "sendPrompt", "stopGeneration", "respondPermission", "getTaskConfigOptions", "setModel", "setMode"].filter((name) => !gone.includes(name)),
+      listed: 5,
+    });
+  } else answer({ running: false });
+} else if (op === "status") {
   // What ZCode Desktop says of the task; FAKE_STATUS sets it.
   answer({ status: process.env.FAKE_STATUS || "completed" });
 } else if (op === "config") {

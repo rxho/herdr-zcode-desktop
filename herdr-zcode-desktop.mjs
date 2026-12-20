@@ -1744,11 +1744,31 @@ function repoRoot() {
 
 function doctorLine(ok, label, detail) {
   const mark = ok === true ? "ok  " : ok === false ? "fail" : "note";
-  console.log(`  ${mark}  ${label}${detail ? `  ${detail}` : ""}`);
+  console.log(`  ${mark}  ${label.padEnd(16)}${detail ? `  ${detail}` : ""}`);
   return ok !== false;
 }
 
-function doctor() {
+// What a tab types through, by name. ZCode Desktop has no public API for it,
+// so this is what an upgrade is most likely to take away.
+const BRIDGE_METHODS = ["resumeTask", "sendPrompt", "stopGeneration", "respondPermission", "getTaskConfigOptions", "setModel", "setMode"];
+// The newest ZCode Desktop this release was checked with.
+const VERIFIED_WITH = "4.2.1";
+
+const isNewerVersion = (a, b) => {
+  const parts = (version) => String(version).split(".").slice(0, 3).map(Number);
+  const [x, y] = [parts(a), parts(b)];
+  if (x.length < 3 || y.length < 3 || [...x, ...y].some((part) => !Number.isInteger(part))) return false;
+  return x[0] !== y[0] ? x[0] > y[0] : x[1] !== y[1] ? x[1] > y[1] : x[2] > y[2];
+};
+
+const shortHome = (path) => {
+  const home = homedir();
+  return typeof path === "string" && path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+};
+
+// With a session, also what the pickers read of it. That makes ZCode resume
+// the session, as opening the task in the app does; without one, nothing is.
+async function doctor(query) {
   let ok = true;
   console.log(`${COMMAND} doctor`);
   const nodeV = process.versions.node;
@@ -1763,8 +1783,8 @@ function doctor() {
   ok = doctorLine(herdrOk, "herdr", herdrOk ? `${herdrV || "ok"}  ${bin}` : "not found") && ok;
 
   const db = openSessionDb();
-  const n = db ? allSessions(db)?.length : undefined;
-  ok = doctorLine(n !== undefined, "session database", n !== undefined ? `${n} session(s)` : `cannot read ${sessionDbFile()}`) && ok;
+  const rows = db ? allSessions(db) : undefined;
+  ok = doctorLine(rows !== undefined, "session database", rows !== undefined ? `${rows.length} session(s)` : `cannot read ${sessionDbFile()}`) && ok;
 
   const settings = readJson(settingsFile());
   let hooks = 0;
@@ -1789,13 +1809,33 @@ function doctor() {
   ].find((p) => existsSync(p) && real(p) === mine);
   doctorLine(Boolean(onPath), "command", onPath || `not on PATH — ${COMMAND} install`);
 
-  let zcodeN = 0;
-  try {
-    zcodeN = spawnSync("/bin/ps", ["-axo", "pid=,ppid=,comm="], { encoding: "utf8" }).stdout.split("\n")
-      .map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/)).filter(Boolean)
-      .filter((m) => m[3].trim() === "ZCode" && Number(m[2]) === 1).length;
-  } catch { /* ps not there */ }
-  doctorLine(zcodeN === 1 ? true : null, "ZCode Desktop", zcodeN === 1 ? "running" : zcodeN ? `${zcodeN} main processes` : "not running — send, stop and new need it");
+  // The part an upgrade breaks. Only the bridge talks to ZCode Desktop, so it
+  // is the bridge that says whether it is running and what it still offers.
+  // It reads the task list of the folder with the newest session, and no more.
+  const folder = rows?.[0]?.directory || process.cwd();
+  const reach = await desktop("reach", "-", folder);
+  let running = false;
+  if (!reach?.ok) {
+    ok = doctorLine(false, "bridge", `cannot reach ZCode Desktop: ${reach?.error || "no answer"}`) && ok;
+  } else if (reach.running !== true) {
+    doctorLine(null, "ZCode Desktop", "not running — send, stop and new need it");
+  } else {
+    running = true;
+    const version = typeof reach.version === "string" ? reach.version : "";
+    const shown = version ? `${version}: ` : "";
+    doctorLine(true, "ZCode Desktop", version ? `${version}, running` : "running");
+    if (isNewerVersion(version, VERIFIED_WITH)) {
+      doctorLine(null, "ZCode Desktop", `${version} is newer than ${VERIFIED_WITH}, the newest version this release was checked with`);
+    }
+    const missing = BRIDGE_METHODS.filter((name) => !Array.isArray(reach.methods) || !reach.methods.includes(name));
+    if (missing.length) {
+      ok = doctorLine(false, "bridge", `${shown}ZCode no longer offers ${missing.join(", ")}; this tool needs an update`) && ok;
+    } else if (reach.error || !Number.isInteger(reach.listed)) {
+      ok = doctorLine(false, "bridge", `${shown}cannot list the sessions of ${shortHome(folder)}: ${reach.error || "no answer"}`) && ok;
+    } else {
+      ok = doctorLine(true, "bridge", `${BRIDGE_METHODS.length} of ${BRIDGE_METHODS.length} methods; ${reach.listed} session(s) of ${shortHome(folder)} listed`) && ok;
+    }
+  }
 
   const root = repoRoot();
   if (!root) doctorLine(null, "git", "this file is not in a git checkout");
@@ -1811,6 +1851,23 @@ function doctor() {
       else if (ahead > 0) doctorLine(true, "git", `${head}  ${ahead} commit(s) ahead of ${remote}`);
       else doctorLine(true, "git", `${head}  up to date with ${remote}`);
     }
+  }
+
+  if (query) {
+    const found = findSession(db, query);
+    if (found.error) throw new Error(found.error);
+    const { id, directory } = found.session;
+    const reply = await desktop("config", id, directory);
+    const groups = Object.fromEntries((Array.isArray(reply.options) ? reply.options : []).map((group) => [group?.id, group]));
+    const plain = (value) => String(value ?? "").split("$")[0];
+    const models = Array.isArray(groups.model?.options) ? groups.model.options.length : 0;
+    const mode = (Array.isArray(groups.mode?.options) ? groups.mode.options : []).find((option) => plain(option?.value) === plain(groups.mode.currentValue));
+    const good = Boolean(reply.ok && models > 0 && mode);
+    ok = doctorLine(good, "session", good
+      ? `${id}: ${models} model(s); approval mode ${mode.name || mode.value}`
+      : `${id}: cannot read its models and approval modes — ${reply.ok ? "ZCode's answer has none" : reply.error}`) && ok;
+  } else if (running) {
+    doctorLine(null, "session", `not checked: ${COMMAND} doctor <id> also reads one session's models and approval modes (ZCode resumes it)`);
   }
   if (!ok) process.exitCode = 1;
 }
@@ -1842,12 +1899,14 @@ function help() {
   ${COMMAND} hide <id>
   ${COMMAND} new "first message"
   ${COMMAND} list [folder] [--limit N]
-  ${COMMAND} doctor
+  ${COMMAND} doctor [id]
   ${COMMAND} update
   ${COMMAND} install | uninstall
 
 With no subcommand, show the current folder's sessions as interactive Herdr tabs.
 The default range is 7 days; --all includes every session and --days sets the range.
+doctor checks the install and ZCode Desktop; with a session it also reads that
+session's models and approval modes.
 
 Options:
   --resume <id>  resume one session and bring its tab to the front
@@ -1888,7 +1947,7 @@ try {
   else if (mode === "show") show(rest[0]);
   else if (mode === "hide") hide(rest[0]);
   else if (mode === "new") await new_(rest);
-  else if (mode === "doctor") doctor();
+  else if (mode === "doctor") await doctor(rest.find((arg) => !arg.startsWith("--")));
   else if (mode === "update") update();
   else if (mode === "report") report();
   else if (mode === "serve") await serve(at === -1 ? "" : rest[at + 1], rest.includes("--once"));
