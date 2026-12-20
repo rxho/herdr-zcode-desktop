@@ -1,0 +1,42 @@
+# Contributing
+
+## Run the tests
+
+Use Node.js 22 or newer. The suite needs macOS, but not ZCode Desktop, Herdr, or
+access to your sessions:
+
+```bash
+npm test
+```
+
+It uses a temporary session database, fake Herdr and fake bridge. All state,
+settings and command directories are temporary. Do not run the suite against
+your real ZCode database, `~/.zcode/cli/config.json`, or live Herdr workspaces.
+
+## Change the code
+
+Keep `desktop-bridge.mjs` as the only file that talks to ZCode Desktop. Its
+private renderer API is the part most likely to break on a ZCode upgrade.
+Conversation reads use the session database read-only.
+
+Add a regression check for behavior changes. User-facing commands, errors and
+README examples should describe the resulting behavior, not the implementation
+history.
+
+For cleanup in tests, terminate only processes started by the suite, by PID or
+process tree. Never use command-line pattern kills: real viewers can have the
+same script name and similar session prefixes.
+
+## Verify a ZCode upgrade
+
+Check `schema_migration` and the columns used from the session database, run the
+suite, then verify bridge operations on a throwaway Desktop task. Do not send
+prompts, approvals, model changes or mode changes to a user's existing session.
+The runtime log at `~/.zcode/cli/log/zcode-<date>.jsonl` contains detailed turn
+failures.
+
+## Commits
+
+Keep commits focused, with short imperative subjects. Do not include tokens,
+session contents, personal paths, machine names or throwaway task IDs in the
+repository.

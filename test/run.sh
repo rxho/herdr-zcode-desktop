@@ -15,8 +15,25 @@ node "$REPO/test/fixture.mjs" "$ZCODE_SESSION_DB_PATH" seed "$T" "$OPEN"
 # A run that hangs is ended after four minutes, through TERM: the trap below
 # still runs, so however the run ends nothing it started stays behind.
 ( sleep 240; kill -TERM $$ 2>/dev/null ) & WATCHDOG=$!
+# Clean up only this suite's own process tree. Never match command lines: a
+# real viewer may use the same script name or a session with a similar prefix.
+descendants() {
+  local parent="$1" child
+  for child in $(pgrep -P "$parent" 2>/dev/null); do
+    printf '%s\n' "$child"
+    descendants "$child"
+  done
+}
+cleanup() {
+  local pids
+  trap - EXIT
+  pids="$(descendants $$)"
+  # Word splitting is intended: each line is one test-owned PID.
+  [ -z "$pids" ] || kill $pids 2>/dev/null
+  rm -rf "$T"
+}
 trap 'exit 143' TERM
-trap 'kill $WATCHDOG 2>/dev/null; pkill -f "herdr-zcode-desktop.mjs serve --session sess_(aa11|aa12|aa13|aa14|aa19|bb22|cc33|dd44|ee55|ff66|gg77|kk00|uu77|uu78)" 2>/dev/null; kill $OPEN 2>/dev/null; rm -rf "$T"' EXIT
+trap cleanup EXIT
 pass=0; fail=0
 check() { if [ "$2" = "$3" ]; then pass=$((pass+1)); echo "  ok   $1"; else fail=$((fail+1)); echo "  FAIL $1"; echo "         got:  $2"; echo "         want: $3"; fi; }
 
@@ -205,6 +222,11 @@ PC="$(field sess_cc33 pane)"; : > "$OUT"; rm -f "$T/serve.rc"
 for i in $(seq 1 40); do grep -q "read-only projection" "$OUT" 2>/dev/null && break; sleep 0.1; done
 check "the state alone is shown, and it says it is not a terminal" "$(plain "$OUT" | LC_ALL=C grep -c -E 'read-only projection|● idle|not a terminal')" "3"
 kill -INT "$(field sess_cc33 viewerPid)" 2>/dev/null
+# The next projections must not race this viewer's asynchronous dismissal.
+for i in $(seq 1 40); do
+  [ "$(field sess_cc33 dismissed)" = true ] && [ "$(count "pane close $PC")" -ge 1 ] && break
+  sleep 0.1
+done
 
 echo "== serve: an archived session is not projected"
 sleep 30 & RUNTIME=$!
@@ -230,7 +252,7 @@ check "a read-only tab: prints once, leaves at once, exit 0, claiming no agent" 
 check "with the conversation's header in the pane" "$(plain "$OUT" | head -1)" "ZCode Desktop · Old other · as it was left · pane $P4"
 check "show: a session whose folder is gone joins the leftover workspace" "$(node "$SCRIPT" show ff66 2>&1 | sed -E 's/: type.*//') | $(grep -F -c 'workspace create' "$LOG") | $(grep -F 'tab create' "$LOG" | sed -E "s|$HOME|~|; s/ --no-focus//")" "herdr-zcode-desktop: sess_ff66 in pane $(field sess_ff66 pane), ready | 0 | tab create --workspace w3 --cwd ~ --label Also gone"
 node -e 'const fs=require("fs");const f=process.argv[1];const m=JSON.parse(fs.readFileSync(f,"utf8"));delete m.sess_bb22.startedAt;fs.writeFileSync(f,JSON.stringify(m))' "$HERDR_ZCODE_DESKTOP_HOME/sessions.json"; : > "$LOG"
-check "beyond the limit the rest is read-only: printed once" "$(cd "$T/other" && HERDR_ZCODE_DESKTOP_MAX_TALKING=1 node "$SCRIPT" 2>&1 | plain /dev/stdin | sed -E 's/ +/ /g' | tail -3 | tr '\n' '|') | $(count 'pane run') $(count --once)" "Never shown $(field sess_gg77 pane) read-only||herdr-zcode-desktop: 3 of 3 session(s) of $RT/other in workspace \"other\", those of the last 7 day(s); --all for all 3; type in a tab to talk| | 2 1"
+check "beyond the limit the rest is read-only: printed once" "$(cd "$T/other" && HERDR_ZCODE_DESKTOP_MAX_TALKING=1 node "$SCRIPT" 2>&1 | plain /dev/stdin | sed -E 's/ +/ /g' | tail -3 | tr '\n' '|') | $(count 'pane run') $(count --once)" "Never shown $(field sess_gg77 pane) read-only||herdr-zcode-desktop: 3 of 3 session(s) of $RT/other in workspace \"other\", those of the last 7 day(s); --all for all 3; type in a tab to talk| | 3 2"
 check "show: an abbreviated id that matches several says which ones" "$(node "$SCRIPT" show sess_aa1 2>&1; echo "rc=$?")" "herdr-zcode-desktop: 5 sessions start with sess_aa1: aa11, aa12, aa13, aa14, aa19
 rc=1"
 check "show: nothing matches" "$(node "$SCRIPT" show zzzzzz 2>&1; echo "rc=$?")" "herdr-zcode-desktop: no session zzzzzz
@@ -430,6 +452,10 @@ echo "== install / uninstall: the hook, and a command to type"
 S="$T/setting.json"
 printf '%s' '{"plugins":{"x":1},"hooks":{"enabled":false,"events":{"Stop":[{"hooks":[{"type":"process","command":"other","args":["y"]}]}]}}}' > "$S"
 summ() { node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const e=s.hooks.events;const own=g=>g.hooks.filter(h=>h.args.includes(process.argv[2])).length;console.log(Object.entries(e).map(([k,v])=>k+"="+v.reduce((n,g)=>n+own(g),0)+"/"+v.reduce((n,g)=>n+g.hooks.length,0)).sort().join(" ")+" enabled="+s.hooks.enabled+" plugins="+JSON.stringify(s.plugins)+" timeout="+(e.Stop.at(-1).hooks[0].timeoutMs||"-"))' "$S" "$SCRIPT"; }
+cp "$S" "$T/setting.bak"
+node "$SCRIPT" install > "$T/install.out" 2> "$T/err.out"; rc=$?
+check "disabled foreign hooks: install refuses rather than enabling them" "$rc | $(grep -c 'would also enable 1 existing hook' "$T/err.out") | $(cmp -s "$S" "$T/setting.bak" && echo same || echo CHANGED)" "1 | 1 | same"
+node -e 'const fs=require("fs");const s=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));s.hooks.enabled=true;fs.writeFileSync(process.argv[1],JSON.stringify(s))' "$S"
 node "$SCRIPT" install > "$T/install.out"
 check "exit 0" "$?" "0"
 check "one registration per event, the foreign hook kept, hooks enabled, other keys intact" "$(summ)" "PermissionRequest=1/1 PostToolUse=1/1 PostToolUseFailure=1/1 PreToolUse=1/1 SessionStart=1/1 Stop=1/2 UserPromptSubmit=1/1 enabled=true plugins={\"x\":1} timeout=3000"
@@ -443,6 +469,16 @@ node "$SCRIPT" doctor > "$T/doctor.out" 2>&1 || true
 check "doctor: node, herdr, database, hooks, command" "$(plain "$T/doctor.out" | grep -c -E '^  ok    (node|herdr|session database|hooks|command) ')" "5"
 node "$SCRIPT" uninstall > "$T/uninstall.out"
 check "uninstall removes only ours, and the link" "$(summ) | $(sed -E 's/ from .*//; s/herdr-zcode-desktop: //' "$T/uninstall.out" | paste -sd '|' -) | $(ls "$BIN" | tr '\n' ' ')" "PermissionRequest=0/0 PostToolUse=0/0 PostToolUseFailure=0/0 PreToolUse=0/0 SessionStart=0/0 Stop=0/1 UserPromptSubmit=0/0 enabled=true plugins={\"x\":1} timeout=- | removed 7 registration(s)|command removed ($BIN/herdr-zcode-desktop) | "
+printf '%s' '{"hooks":{"enabled":false}}' > "$S"
+node "$SCRIPT" install > /dev/null
+check "with no foreign hooks, the installer may enable them" "$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).hooks.enabled' "$S")" "true"
+node "$SCRIPT" uninstall > "$T/uninstall.out"
+check "uninstall restores a switch the installer turned on" "$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).hooks.enabled' "$S") | $(grep -c 'hooks.enabled restored to false' "$T/uninstall.out")" "false | 1"
+printf '%s' '{"hooks":{"enabled":false}}' > "$S"
+node "$SCRIPT" install > /dev/null
+node -e 'const fs=require("fs");const s=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));s.hooks.events.Stop.push({hooks:[{type:"process",command:"other",args:["y"]}]});fs.writeFileSync(process.argv[1],JSON.stringify(s))' "$S"
+node "$SCRIPT" uninstall > /dev/null
+check "a hook added later is never disabled by uninstall" "$(node -p 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));s.hooks.enabled+" "+s.hooks.events.Stop.length' "$S")" "true 1"
 printf '%s' '{"hooks": broken' > "$S"; cp "$S" "$T/setting.bak"
 node "$SCRIPT" install 2> "$T/err.out"; rc=$?
 check "an unparsable settings file is refused and left alone" "$rc | $(grep -c 'fix it first, nothing was changed' "$T/err.out") | $(cmp -s "$S" "$T/setting.bak" && echo same || echo CHANGED)" "1 | 1 | same"

@@ -1,5 +1,7 @@
 # herdr-zcode-desktop
 
+[![Tests](https://github.com/rxho/herdr-zcode-desktop/actions/workflows/test.yml/badge.svg)](https://github.com/rxho/herdr-zcode-desktop/actions/workflows/test.yml)
+
 ZCode Desktop sessions in Herdr, by folder. Open a project, run one command,
 and that folder's sessions are tabs you can read and type into — the turn
 still runs in the Desktop app.
@@ -19,9 +21,9 @@ herdr-zcode-desktop: 2 of 2 session(s) of /path/to/my-app in workspace "my-app",
 `live` is open in ZCode right now. `ready` is finished; the first message
 resumes it.
 
-Requires [Herdr](https://herdr.dev) 0.9.2+, ZCode Desktop, and Node.js 22+.
-Third-party; not affiliated with either. Sending into a session uses private
-Desktop internals and can break when ZCode updates.
+Requires **macOS**, [Herdr](https://herdr.dev) **0.9.5+**, ZCode Desktop, and
+Node.js 22+. Third-party; not affiliated with either. Sending into a session
+uses private Desktop internals and can break when ZCode updates.
 
 ## Install
 
@@ -31,9 +33,15 @@ cd herdr-zcode-desktop
 node herdr-zcode-desktop.mjs install
 ```
 
-Puts `herdr-zcode-desktop` on PATH. Registers a small hook in
-`~/.zcode/cli/config.json` so a tab you opened can follow live state; nothing
-else in that file is changed.
+Puts `herdr-zcode-desktop` on PATH and registers a small hook in
+`~/.zcode/cli/config.json` so a tab you opened can follow live state. ZCode
+hooks must be enabled for this to work. If other hooks are present while the
+global switch is off, install refuses instead of enabling them for you. Set
+`"hooks.enabled": true` yourself if that is acceptable, then run install again.
+
+Uninstall removes only this tool's registrations and command. If the installer
+enabled hooks, it restores the switch only when no other hooks would be
+disabled.
 
 ```bash
 herdr-zcode-desktop doctor      # node, Herdr, session database, install, git
@@ -154,6 +162,11 @@ and 4.2.1, and Herdr 0.9.5.
 - A session whose folder is gone lands in a workspace named "ZCode Desktop".
 - Move this checkout and run `install` again.
 - Not tried in Ovis.
+
+## Contributing
+
+See [Contributing](CONTRIBUTING.md), [Security](SECURITY.md), and the
+[Changelog](CHANGELOG.md).
 
 ## License
 

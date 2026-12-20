@@ -89,6 +89,7 @@ const stateHome = () => {
 };
 const mapFile = () => join(stateHome(), "sessions.json");
 const sessionFile = (id) => join(stateHome(), "sessions", `${id}.json`);
+const installStateFile = () => join(stateHome(), "install.json");
 // ZCode Desktop reads `~/.zcode/cli/config.json`. The community zcode-app-cli
 // launcher reads `setting.json` instead, its own name for the same file; a
 // hook registered there is never seen by the desktop app.
@@ -211,6 +212,19 @@ function stableNode() {
 const ours = (hook) => Array.isArray(hook?.args) && hook.args.some((arg) =>
   arg === SELF || /(?:^|\/)(?:zcode-shadow|herdr-zcode-desktop)\.mjs$/.test(String(arg)));
 
+// The enabled switch covers every hook in this file, not only ours. Never turn
+// it on over somebody else's disabled hooks without their explicit action.
+function foreignHookCount(settings) {
+  let count = 0;
+  for (const groups of Object.values(settings.hooks?.events || {})) {
+    if (!Array.isArray(groups)) continue;
+    for (const group of groups) {
+      if (Array.isArray(group?.hooks)) count += group.hooks.filter((hook) => !ours(hook)).length;
+    }
+  }
+  return count;
+}
+
 function editSettings(change) {
   const file = settingsFile();
   let text;
@@ -275,7 +289,13 @@ function install() {
   migrateState();
   const entry = { type: "process", command: stableNode(), args: [SELF, "hook"], timeoutMs: 3000 };
   let added = 0;
+  let enabledByInstaller = false;
   editSettings((settings) => {
+    const wasEnabled = settings.hooks?.enabled === true;
+    const foreign = foreignHookCount(settings);
+    if (!wasEnabled && foreign) {
+      throw new Error(`ZCode hooks are disabled in ${settingsFile()}; enabling them would also enable ${foreign} existing hook(s). If that is what you want, set "hooks.enabled": true yourself and run install again; nothing was changed`);
+    }
     const hooks = (settings.hooks ??= {});
     const events = (hooks.events ??= {});
     for (const event of STATE_BY_EVENT.keys()) {
@@ -294,10 +314,13 @@ function install() {
         added += 1;
       }
     }
-    const wasEnabled = hooks.enabled === true;
+    enabledByInstaller = !wasEnabled;
     hooks.enabled = true; // configuration-file hooks run only when enabled
     debug(`install: hooks.enabled ${wasEnabled ? "was already on" : "turned on"}`);
   });
+  if (enabledByInstaller) {
+    writeJson(installStateFile(), { settings: settingsFile(), enabledByInstaller: true });
+  }
   console.log(`herdr-zcode-desktop: hook registered on ${STATE_BY_EVENT.size} events in ${settingsFile()}`);
   console.log(`herdr-zcode-desktop: ${added === 0 ? "nothing to add" : `${added} registration(s) added`}`);
   chmodSync(SELF, 0o755); // the shebang wants it executable
@@ -314,21 +337,33 @@ function install() {
 
 function uninstall() {
   let removed = 0;
+  let restored = false;
+  const installState = readJson(installStateFile());
   editSettings((settings) => {
     const events = settings.hooks?.events;
-    if (!events || typeof events !== "object") return;
-    for (const [event, groups] of Object.entries(events)) {
-      if (!Array.isArray(groups)) continue;
-      for (const group of groups) {
-        if (!Array.isArray(group?.hooks)) continue;
-        const before = group.hooks.length;
-        group.hooks = group.hooks.filter((hook) => !ours(hook));
-        removed += before - group.hooks.length;
+    if (events && typeof events === "object") {
+      for (const [event, groups] of Object.entries(events)) {
+        if (!Array.isArray(groups)) continue;
+        for (const group of groups) {
+          if (!Array.isArray(group?.hooks)) continue;
+          const before = group.hooks.length;
+          group.hooks = group.hooks.filter((hook) => !ours(hook));
+          removed += before - group.hooks.length;
+        }
+        events[event] = groups.filter((group) => Array.isArray(group?.hooks) && group.hooks.length > 0);
       }
-      events[event] = groups.filter((group) => Array.isArray(group?.hooks) && group.hooks.length > 0);
+    }
+    // Restore only what we changed, and only when doing so cannot disable a
+    // hook added since. A user's own later choice always wins over our record.
+    if (installState?.enabledByInstaller && installState.settings === settingsFile()
+      && settings.hooks?.enabled === true && foreignHookCount(settings) === 0) {
+      settings.hooks.enabled = false;
+      restored = true;
     }
   });
+  if (installState?.settings === settingsFile()) rmSync(installStateFile(), { force: true });
   console.log(`herdr-zcode-desktop: removed ${removed} registration(s) from ${settingsFile()}; the rest of the hooks block is left in place`);
+  if (restored) console.log("herdr-zcode-desktop: hooks.enabled restored to false");
   const link = forgetCommand();
   if (link) console.log(`herdr-zcode-desktop: command removed (${link})`);
 }

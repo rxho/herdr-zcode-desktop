@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "description": "Project ZCode Desktop sessions into Herdr, by folder, and talk to them from the terminal",
   "license": "MIT",
+  "os": [
+    "darwin"
+  ],
   "author": "rxho",
   "homepage": "https://github.com/rxho/herdr-zcode-desktop#readme",
   "repository": {
@@ -18,6 +21,8 @@
     "herdr-zcode-desktop.mjs",
     "desktop-bridge.mjs",
     "README.md",
+    "CHANGELOG.md",
+    "SECURITY.md",
     "LICENSE"
   ],
   "engines": {
