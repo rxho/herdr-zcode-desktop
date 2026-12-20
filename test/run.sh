@@ -221,15 +221,12 @@ check "show is what brings it back" "$(mapget sess_aa13 | sed -E 's/.*("dismisse
 echo "== serve: no readable conversation"
 node "$SCRIPT" show cc33 > /dev/null
 PC="$(field sess_cc33 pane)"; : > "$OUT"; rm -f "$T/serve.rc"
-( ZCODE_SESSION_DB_PATH="$T/missing.sqlite" HERDR_PANE_ID="$PC" node "$SCRIPT" serve --session sess_cc33 > "$OUT" 2>&1 ) &
+( ZCODE_SESSION_DB_PATH="$T/missing.sqlite" HERDR_PANE_ID="$PC" node "$SCRIPT" serve --session sess_cc33 > "$OUT" 2>&1 ) & CC_VIEWER=$!
 for i in $(seq 1 40); do grep -q "read-only projection" "$OUT" 2>/dev/null && break; sleep 0.1; done
 check "the state alone is shown, and it says it is not a terminal" "$(plain "$OUT" | LC_ALL=C grep -c -E 'read-only projection|● idle|not a terminal')" "3"
-kill -INT "$(field sess_cc33 viewerPid)" 2>/dev/null
-# The next projections must not race this viewer's asynchronous dismissal.
-for i in $(seq 1 40); do
-  [ "$(field sess_cc33 dismissed)" = true ] && [ "$(count "pane close $PC")" -ge 1 ] && break
-  sleep 0.1
-done
+node "$SCRIPT" hide cc33 > /dev/null
+# The next projections must not start until this viewer has really exited.
+wait "$CC_VIEWER" 2>/dev/null
 
 echo "== serve: an archived session is not projected"
 sleep 30 & RUNTIME=$!
