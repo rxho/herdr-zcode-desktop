@@ -44,7 +44,7 @@ enabled hooks, it restores the switch only when no other hooks would be
 disabled.
 
 ```bash
-herdr-zcode-desktop doctor      # node, Herdr, session database, install, git
+herdr-zcode-desktop doctor      # node, Herdr, session database, hooks, command, ZCode Desktop, git
 herdr-zcode-desktop uninstall
 ```
 
