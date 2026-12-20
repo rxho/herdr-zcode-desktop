@@ -8,6 +8,9 @@ T="$(mktemp -d /tmp/herdr-zcode-desktop-test.XXXXXX)"
 BIN="$T/bin"; mkdir -p "$BIN"
 export HERDR_ZCODE_DESKTOP_HOME="$T/state" HERDR_ZCODE_DESKTOP_HERDR="$REPO/test/fake-herdr.mjs" HERDR_ZCODE_DESKTOP_BRIDGE="$REPO/test/fake-bridge.mjs" ZCODE_SESSION_DB_PATH="$T/db.sqlite"
 export HERDR_ZCODE_DESKTOP_SETTINGS="$T/setting.json" HERDR_ZCODE_DESKTOP_BIN_DIR="$BIN" FAKE_LOG="$T/herdr.log" FAKE_STATE="$T/herdr.json"
+# Inline fixture helpers import node:sqlite too; keep experimental warnings out
+# of expected output on every Node version the suite supports.
+export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--no-warnings"
 LOG="$FAKE_LOG"; OUT="$T/serve.out"; : > "$LOG"
 echo '{"n":0,"tabs":{},"panes":{},"workspaces":[],"tabList":[],"paneList":[]}' > "$FAKE_STATE"
 sleep 300 & OPEN=$!   # the process ZCode Desktop is "running" for sess_ee55

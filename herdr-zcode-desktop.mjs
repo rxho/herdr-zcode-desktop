@@ -65,8 +65,13 @@ const STATE_BY_EVENT = new Map([
   ["Stop", "idle"],
 ]);
 
-// node:sqlite warns on Node 22; the warning would land in the shadow pane.
-process.on("warning", () => {});
+// node:sqlite warns on Node 22; a warning listener does not stop Node's default
+// stderr output, which would corrupt both the transcript and command output.
+const emitWarning = process.emitWarning;
+process.emitWarning = function (warning, ...args) {
+  if (String(warning).includes("SQLite is an experimental feature")) return;
+  return emitWarning.call(this, warning, ...args);
+};
 
 function stateRoot() {
   return process.env.XDG_STATE_HOME || join(homedir(), ".local", "state");
