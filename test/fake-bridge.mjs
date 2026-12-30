@@ -29,7 +29,7 @@ if (op === "reach") {
     const gone = (process.env.FAKE_METHODS_MISSING || "").split(",");
     answer({
       running: true,
-      version: process.env.FAKE_VERSION || "4.2.1",
+      version: process.env.FAKE_VERSION || "4.2.4",
       methods: ["resumeTask", "sendPrompt", "stopGeneration", "respondPermission", "getTaskConfigOptions", "setModel", "setMode"].filter((name) => !gone.includes(name)),
       listed: 5,
     });
@@ -45,7 +45,7 @@ if (op === "reach") {
   ] });
 } else if (op === "set-mode") {
   // ZCode applies the mode and answers with what is current now. The modes
-  // FAKE_REFUSE_MODE lists it keeps instead, as Desktop 4.2.0 does with plan:
+  // FAKE_REFUSE_MODE lists it keeps instead, as Desktop through 4.2.4 does with plan:
   // ok, and no change.
   const kept = (process.env.FAKE_REFUSE_MODE || "").split(",").includes(payload.mode);
   answer({ options: [{ id: "mode", currentValue: kept ? "build" : payload.mode, options: MODES }] });

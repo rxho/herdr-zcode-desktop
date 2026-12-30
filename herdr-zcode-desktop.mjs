@@ -1057,7 +1057,7 @@ function terminal(bridge) {
       return;
     }
     closePicker();
-    // ZCode answers ok and still may keep the old one (Plan mode in Desktop 4.2.0):
+    // ZCode answers ok and still may keep the old one (Plan mode through Desktop 4.2.4):
     // its own word of what is current decides, not the ok.
     const group = reply.options?.find((item) => item.id === current.kind);
     const now = group?.currentValue;
@@ -1752,7 +1752,7 @@ function doctorLine(ok, label, detail) {
 // so this is what an upgrade is most likely to take away.
 const BRIDGE_METHODS = ["resumeTask", "sendPrompt", "stopGeneration", "respondPermission", "getTaskConfigOptions", "setModel", "setMode"];
 // The newest ZCode Desktop this release was checked with.
-const VERIFIED_WITH = "4.2.1";
+const VERIFIED_WITH = "4.2.4";
 
 const isNewerVersion = (a, b) => {
   const parts = (version) => String(version).split(".").slice(0, 3).map(Number);

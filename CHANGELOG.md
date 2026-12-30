@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Verified with ZCode Desktop 4.2.4: conversation rendering, hooks, new/send,
+  Write approval, model and approval-mode switching, and stopping a running
+  turn. Plan mode is still accepted but not applied; the tab reports that.
 - `doctor` now reaches ZCode Desktop and checks that it still offers every
   call a tab makes, and points out a ZCode newer than the version this tool
   was checked with. `doctor <id>` also reads one session's models and approval
