@@ -45,6 +45,25 @@ changes to a user's existing session. The runtime log at
 of it holds, set `VERIFIED_WITH` in `herdr-zcode-desktop.mjs` and the verified
 list in the README to the new version.
 
+## Release policy
+
+Releases follow this tool's changes, not ZCode Desktop's version numbers. A
+release names the ZCode Desktop versions it was verified with; it does not
+reuse those versions as its own.
+
+- A ZCode upgrade that needs no compatibility change does not cause a release.
+  Update the verified version on `main` and, when useful, the latest release's
+  compatibility notes.
+- A compatibility fix or another bug fix is a patch release.
+- A new backward-compatible user capability is a minor release.
+- Documentation, tests and verification-only changes do not cause a release by
+  themselves.
+- Call out breaking user-facing changes prominently; after 1.0, they require a
+  major release.
+
+GitHub Releases are the versioned distribution. Do not publish to npm unless
+the project owner explicitly asks for that.
+
 ## Commits
 
 Keep commits focused, with short imperative subjects. Do not include tokens,

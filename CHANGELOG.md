@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 — 2026-12-31
 
 - Verified with ZCode Desktop 4.2.4: conversation rendering, hooks, new/send,
   Write approval, model and approval-mode switching, and stopping a running

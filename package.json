@@ -1,6 +1,6 @@
 {
   "name": "herdr-zcode-desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Project ZCode Desktop sessions into Herdr, by folder, and talk to them from the terminal",
   "license": "MIT",
   "os": [
